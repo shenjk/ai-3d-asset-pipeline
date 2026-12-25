@@ -57,15 +57,7 @@ ai-3d-asset-pipeline/
 │   ├── RUNTIME_OPTIMIZATION.md
 │   └── performance_acceptance.md
 └── reports/
-    ├── .gitkeep
-    └── visual_check/          # 目视/画质核验证据（gltf/GLB_OPTIMIZATION.md §5）
-        ├── 01_texture_basecolor_crop.jpg
-        ├── 02_render_full_orig_vs_std.jpg
-        ├── 03_render_close_orig_vs_std.jpg
-        ├── 04_render_raking_normal_direction.jpg
-        ├── 05_render_side_orig_vs_simplify.jpg
-        ├── 06_thinparts_crops_orig_vs_simplify.jpg
-        └── visual_check.json
+    └── .gitkeep
 ```
 
 ## 环境要求
@@ -198,7 +190,7 @@ blender -b scene.blend --python blender/glb_exporter.py -- --output //exports/sc
 
 ## 快速开始（现有 GLB 优化路线，无需 Blender）
 
-详细能力矩阵、工具限制与验收清单见 `gltf/GLB_OPTIMIZATION.md`；模式与默认参数见 `config/glb_optimization_profiles.json`。默认走 **`cocos-3.8.8` profile**：产出无扩展、PNG/JPEG 贴图的标准 GLB（Cocos Creator 3.8.8 实测可导入）。
+详细能力矩阵、工具限制与已知结论见 `gltf/GLB_OPTIMIZATION.md`；模式与默认参数见 `config/glb_optimization_profiles.json`。默认走 **`cocos-3.8.8` profile**：产出无扩展、PNG/JPEG 贴图的标准 GLB（Cocos Creator 3.8.8 实测可导入）。
 
 ```bash
 # 1. 结构与兼容性分析（只读，纯 Python；--profile cocos-3.8.8 输出 compatibility）

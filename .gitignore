@@ -19,8 +19,6 @@ __pycache__/
 # Pipeline outputs and scratch files
 reports/*
 !reports/.gitkeep
-# curated visual-check evidence referenced by gltf/GLB_OPTIMIZATION.md section 5
-!reports/visual_check/
 exports/
 baked/
 output/

@@ -63,7 +63,7 @@ description: Blender 到 GLB 的写实 3D 资产分析、材质/UV 检查、LOD 
 
 当输入是已有 `.glb`（AI 生成、下载或上游交付）且没有 `.blend` 时，走 `gltf/` 下的免 Blender 工具；完整说明见 `gltf/GLB_OPTIMIZATION.md`，模式参数见 `config/glb_optimization_profiles.json`。
 
-**Cocos Creator 3.8.8 实测（2026-12-25）**：导入器不支持 `KHR_texture_basisu`（内嵌 KTX2 报 `Unknown image type`，贴图变占位）、`EXT_meshopt_compression`（整个 GLB 导入失败）与 `KHR_mesh_quantization`（告警不支持）；独立 `.ktx2` 仅导入为通用 `cc.Asset`。**脚本默认走 `cocos-3.8.8` profile：产出无扩展、PNG/JPEG 贴图的标准 GLB**；需要扩展的模式必须显式 `--allow-extensions`（或 `--profile open`），且仅限已验证支持该扩展的运行时。贴图压缩交给 Cocos 构建面板。
+**Cocos Creator 3.8.8 实测**：导入器不支持 `KHR_texture_basisu`（内嵌 KTX2 报 `Unknown image type`，贴图变占位）、`EXT_meshopt_compression`（整个 GLB 导入失败）与 `KHR_mesh_quantization`（告警不支持）；独立 `.ktx2` 仅导入为通用 `cc.Asset`。**脚本默认走 `cocos-3.8.8` profile：产出无扩展、PNG/JPEG 贴图的标准 GLB**；需要扩展的模式必须显式 `--allow-extensions`（或 `--profile open`），且仅限已验证支持该扩展的运行时。贴图压缩交给 Cocos 构建面板。
 
 1. **先分析**：`python gltf/inspect_glb.py tank.glb --profile cocos-3.8.8 --output reports/tank_before.json`（只读：Draw Call 估算、三角面、贴图与显存估算、命名空节点、实例化候选、扩展、`compatibility{profile, ok, issues}`）。
 2. **模式 A 快速清理（默认）**：`./gltf/optimize_glb.sh tank.glb tank_clean.glb`。执行 `prune --keep-leaves true --keep-solid-textures true` + `dedup`，无扩展，保留命名空节点（炮塔/炮口枢轴）；贴图名由 `restore_texture_names.py` 回填。
