@@ -156,7 +156,7 @@ gltfpack -h                 # 可选：meshoptimizer 官方 release 的原生 gl
 ```
 
 - `gltfpack` 请使用 meshoptimizer release 的原生二进制；npm 上的 gltfpack 不支持 BasisU/KTX2。
-- `gltf/compress_ktx2.sh` 支持 `ktx`（4.3+ 且含 `create`）与旧版 `toktx`（4.x）；5.x 差异见 `gltf/KTX_CLI_COMPAT.md`。
+- `gltf/compress_ktx2.sh` 支持 `ktx`（4.3+ 且含 `create`）与旧版 `toktx`（4.x）；5.x 差异见 `gltf/KTX_CLI_COMPAT.md`。默认生成完整 mip 链，并按 `--format` 自动设置 `--assign-tf/--assign-primaries`（`*_SRGB` → sRGB+BT709，其余 → linear+UNSPECIFIED），产物应通过 `ktx validate --gltf-basisu`。
 
 ## 快速开始（Blender 源文件路线）
 

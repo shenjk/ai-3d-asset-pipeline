@@ -118,15 +118,18 @@ python gltf/generate_lod.py tank.glb --ratios 0.5,0.25,0.1 --output-dir lod
 | KTX-Software | 需 `ktx` ≥ 4.4（gltf-transform 4.5.1 硬编码检查 4.4.0）；5.x 参见 `KTX_CLI_COMPAT.md` | 官方发布包 | `ktx create`（由 gltf-transform 调用）；独立调用见 `compress_ktx2.sh` |
 | gltfpack | 1.3（原生构建） | meshoptimizer releases | 仅几何：`-kn -km -ke -cc -si -se -slb -noq -r` |
 
-KTX-Software 5.0.0-rc2 配合说明：`gltf-transform` 4.5.1 内部生成的是 `ktx create --format ... --encode uastc|basis-lz --uastc-quality --generate-mipmap --assign-tf --assign-primaries --zstd --no-endpoint-rdo --no-selector-rdo`，逐项核对 rc2 的 `ktx create` 文档均仍存在（`--encode uastc` 为已弃用别名，仍可用）。因此 `optimize_textures.sh` 在 4.4+ 与 5.0-rc2 下均可运行；最终以真实 `ktx` 二进制 + `ktx validate --gltf-basisu` 复测为准。
+KTX-Software 5.0.0-rc2 配合说明：`gltf-transform` 4.5.1 内部生成的是 `ktx create --format ... --encode uastc|basis-lz --uastc-quality --generate-mipmap --assign-tf --assign-primaries --zstd --no-endpoint-rdo --no-selector-rdo`，逐项核对 rc2 的 `ktx create` 文档均仍存在（`--encode uastc` 为已弃用别名，仍可用）。已于 2026-12-25 用真实 KTX-Software 5.0.0-rc2 跑通 `optimize_textures.sh`：`sample.glb` 经 `uastc`（normal 槽）+ `etc1s`（color 槽）生成 `KHR_texture_basisu`，`validate_glb.sh` 通过；提取内嵌 KTX2 后 `ktx validate --gltf-basisu` 全部通过，Base Color 为 ETC1S + SRGB/BT709、Normal 为 UASTC + LINEAR/UNSPECIFIED，mip 链完整。详见 `gltf/KTX_CLI_COMPAT.md` 的实测记录。
 
 ## 4. 验收清单
 
-- [ ] `inspect_glb.py` 改动前后报告均已生成，记录节点数、Draw Call 估算、三角面、贴图字节/显存估算、扩展变化
-- [ ] `validate_glb.sh`：`glTF spec validation passed`
-- [ ] 命名节点层级未被破坏（`Tank/TurretPivot/Hull` 等；检查 `namedEmptyNodes`、`hierarchy.maxDepth`）
-- [ ] 未引入未验证的扩展（`extensionsRequired` 为空，或目标 Cocos 版本/真机已验证）
-- [ ] 贴图颜色空间正确（Base Color sRGB，Normal/ORM 线性）、法线方向未翻转、无明显块状伪影
-- [ ] 网格简化后炮管、履带、天线等细长件与薄片未断裂
-- [ ] Cocos Creator 目标版本导入通过，真机 GPU 内存 / 首屏加载 / 帧时间实测不劣化
-- [ ] 原始 GLB 未被覆盖（脚本均拒绝 `input == output`；输出已存在需 `--force`）
+实测环境（2026-12-25，Windows x64）：Python 3.13、`@gltf-transform/cli` 4.5.1、gltfpack 1.3、KTX-Software 5.0.0-rc2；样本为合成 `sample.glb`（4 节点 / 双材质槽 / 3 张贴图含 1 张未使用）。未勾选项需要真实坦克 GLB、Cocos 工程或真机，本机不具备。
+
+- [x] `inspect_glb.py` 改动前后报告均已生成，记录节点数、Draw Call 估算、三角面、贴图字节/显存估算、扩展变化
+- [x] `validate_glb.sh`：`glTF spec validation passed`（默认清理、meshopt、KTX2 纹理混合流程的产物均通过）
+- [x] 命名节点层级未被破坏：默认清理 / meshopt / KTX2 流程后命名空节点 `TurretPivot` 仍在
+- [x] 默认清理不引入任何扩展（`extensionsUsed`/`extensionsRequired` 均为空）；几何/纹理流程所需的 `KHR_mesh_quantization`、`EXT_meshopt_compression`、`KHR_texture_basisu` 仅在使用对应选项时出现，并打印需目标运行时支持的 NOTE
+- [x] KTX2 贴图色彩空间正确：Base Color = ETC1S + SRGB/BT709，Normal = UASTC + LINEAR/UNSPECIFIED（提取 GLB 内嵌 KTX2 经 `ktx validate --gltf-basisu` 校验通过，mip 链完整）
+- [ ] 法线方向未翻转、无明显块状伪影（需在 Cocos / 引擎中目视确认）
+- [ ] 网格简化后炮管、履带、天线等细长件与薄片未断裂（需真实坦克资产验证，合成样本无法覆盖）
+- [ ] Cocos Creator 目标版本导入通过，真机 GPU 内存 / 首屏加载 / 帧时间实测不劣化（需 Cocos 工程与真机）
+- [x] 原始 GLB 未被覆盖（脚本均拒绝 `input == output`；输出已存在需 `--force`）
