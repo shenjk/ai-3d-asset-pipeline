@@ -1,0 +1,23 @@
+{
+  "targets": [
+    "wechat_minigame",
+    "pc"
+  ],
+  "wechat_minigame": {
+    "preferred_validation": "real_device",
+    "texture_compression": "build_target_gpu_formats_using_Cocos_pipeline",
+    "caution": "Verify GPU format support, memory, download size, shader variants and GLB extension support."
+  },
+  "pc": {
+    "preferred_validation": "representative_low_mid_high_tier_gpus",
+    "allow_higher_texture_budget": true
+  },
+  "glb_policy": {
+    "default": "standard_compatible_glb",
+    "optional_advanced": [
+      "EXT_meshopt_compression",
+      "KHR_texture_basisu"
+    ],
+    "require_runtime_validation_before_use": true
+  }
+}

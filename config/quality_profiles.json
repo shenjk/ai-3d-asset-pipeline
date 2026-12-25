@@ -1,0 +1,21 @@
+{
+  "principles": {
+    "priority": "visual_quality_with_performance_budget",
+    "hero_assets": "preserve_silhouette_and_surface_detail",
+    "background_assets": "simplify_only_when_not_visually_obvious",
+    "never_apply_global_aggressive_decimation": true
+  },
+  "suggested_texture_resolution": {
+    "hero_vehicle_close": 4096,
+    "hero_vehicle_normal": 2048,
+    "large_building": 2048,
+    "medium_environment": 1024,
+    "small_debris": 512,
+    "distant_background": 512
+  },
+  "notes": [
+    "These are starting budgets, not mandatory values.",
+    "Use 4K selectively for hero assets; measure GPU memory on target devices.",
+    "Prefer ORM packing when the target material pipeline supports it."
+  ]
+}

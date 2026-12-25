@@ -1,0 +1,31 @@
+# WorkBuddy local state (session/memory, not part of the toolkit)
+.workbuddy/
+
+# OS / editor junk
+.DS_Store
+Thumbs.db
+*.swp
+*~
+.idea/
+.vscode/
+
+# Python / Blender caches
+__pycache__/
+*.py[cod]
+*.blend1
+*.blend2
+*.blend@
+
+# Pipeline outputs and scratch files
+reports/*
+!reports/.gitkeep
+exports/
+baked/
+output/
+out/
+tmp/
+*.tmp
+*.log
+*.bak
+*.orig
+*.rej

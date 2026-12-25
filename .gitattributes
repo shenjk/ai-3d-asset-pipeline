@@ -1,0 +1,28 @@
+# Normalize text files to LF in the repo and in the working tree.
+# Scripts (.sh) must stay LF even on Windows (core.autocrlf=true would break them
+# in Git Bash / WSL / macOS / CI).
+* text=auto eol=lf
+
+*.sh text eol=lf
+*.py text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.toml text eol=lf
+*.txt text eol=lf
+
+# Binary assets
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.exr binary
+*.hdr binary
+*.ktx binary
+*.ktx2 binary
+*.glb binary
+*.gltf binary
+*.blend binary
+*.fbx binary
+*.zip binary

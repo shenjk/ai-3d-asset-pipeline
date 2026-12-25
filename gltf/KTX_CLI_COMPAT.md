@@ -1,0 +1,129 @@
+# KTX-Software CLI 兼容说明（旧 `toktx` → v5 `ktx`）
+
+适用版本：KTX-Software **v5.0.0-rc2**（https://github.com/KhronosGroup/KTX-Software/releases#release-v5.0.0-rc2）对比 legacy 4.x。
+
+## 结论
+
+| 项目 | 现状 | 处理 |
+|---|---|---|
+| 旧脚本 `gltf/compress_ktx2.sh` | 调用 `toktx --t2 --encode ... OUT IN` | 5.0 起 `toktx` 已被删除，脚本直接报 `toktx not found` |
+| 5.0 替代 | `ktx create [options] IN... OUT` | 参数名、位置顺序、必填项均变化 |
+| 兼容方案 | `gltf/compress_ktx2.sh` 已重写为双路径 | 自动探测：`ktx`（≥4.3 且支持 `create`）优先，其次 `toktx`；可用 `--modern` / `--legacy` 强制 |
+
+5.0 移除的 legacy 工具（release notes「The legacy tools have been removed」）：
+`toktx`、`ktx2ktx2`、`ktx2check`、`ktxinfo`、`ktxsc`。`ktx` 套件是它们的超集。
+
+## 工具替换映射
+
+| legacy 工具 | v5 命令 |
+|---|---|
+| `toktx` | `ktx create` |
+| `ktx2ktx2` | `ktx convert` |
+| `ktx2check` | `ktx validate` |
+| `ktxinfo` | `ktx info` |
+| `ktxsc` | `ktx deflate`（或 `ktx encode`） |
+
+## `toktx` → `ktx create` 逐项差异
+
+| legacy 4.x (`toktx`) | v5 (`ktx create`) | 影响 |
+|---|---|---|
+| `toktx [opts] OUT IN` | `ktx create [opts] IN... OUT` | **位置参数顺序反转，输出文件必须在最后**（最容易踩的坑） |
+| `--t2` | 已删除 | `ktx create` 只产出 KTX2，去掉即可 |
+| （无） | `--format <VkFormat>` **必填** | 必须显式指定格式枚举（如 `R8G8B8A8_SRGB`、`R8G8B8A8_UNORM`），它同时锁定传输函数（sRGB / linear） |
+| `--encode basis-lz` | `--encode basis-lz` | 不变 |
+| `--encode uastc` | `--encode uastc-ldr-4x4` | `uastc` 仍是别名但 **5.0 起已弃用**；新增 `uastc-hdr-4x4`、`uastc-hdr-6x6i` |
+| `--clevel N` | `--clevel N` | 名称不变，范围 `[0,6]`，**默认值由 2 变为 1**（脚本显式传 5，不受影响） |
+| `--qlevel N` | `--qlevel N` | 名称不变，范围 `[1,255]`，默认 128（脚本显式传 255） |
+| `--uastc_quality N` | `--uastc-quality N` | **下划线 → 连字符**；范围 `[0,4]`，默认 2 |
+| `--mipmap` | `--generate-mipmap` | 另新增 `--mipmap-filter` / `--mipmap-wrap` / `--mipmap-filter-scale` |
+| `--zcmp N` | `--zstd N` | 同时新增 `--zlib N`；二者 **不可与 basis-lz 共用**；`--zstd` 范围 `[1,22]` |
+| `--vflip` | `--assign-texcoord-origin` / `--convert-texcoord-origin` | 原点语义重构（`top-left` / `bottom-left`） |
+| `--assign_oetf` / `--convert_oetf` | `--assign-tf` / `--convert-tf` | oetf 系列选项已移除 |
+| `--rec2020` | 已移除 | 5.0 取消该选项（EXR 色彩空间自动推断） |
+| （无） | `--normal-mode`、`--normalize`、`--premultiply-alpha`、`--scale`、`--width/--height`、`--threads N`、`--astc-quality`、`--compare-ssim/--compare-psnr`、`@/@@` 文件列表 | 新能力 |
+
+`ktx create` 的 `--encode` 合法值：`basis-lz`、`uastc-ldr-4x4`（别名 `uastc`，弃用）、`uastc-hdr-4x4`、`uastc-hdr-6x6i`。
+
+## 等价命令对照（本项目）
+
+### ETC1S（颜色贴图）
+
+```bash
+# 旧（4.x）
+toktx --t2 --encode basis-lz --clevel 5 --qlevel 255 out.ktx2 in.png
+# 新（5.x）
+ktx create --format R8G8B8A8_SRGB --encode basis-lz --clevel 5 --qlevel 255 in.png out.ktx2
+```
+
+### UASTC（法线 / 线性数据）
+
+```bash
+# 旧（4.x）
+toktx --t2 --encode uastc --uastc_quality 3 --mipmap out.ktx2 in.png
+# 新（5.x）
+ktx create --format R8G8B8A8_UNORM --encode uastc-ldr-4x4 --uastc-quality 3 --generate-mipmap in.png out.ktx2
+```
+
+脚本调用方式不变：
+
+```bash
+./gltf/compress_ktx2.sh albedo.png albedo.ktx2 etc1s
+./gltf/compress_ktx2.sh normal.png normal.ktx2 uastc
+./gltf/compress_ktx2.sh albedo.png albedo.ktx2 etc1s --format R8G8B8_SRGB
+./gltf/compress_ktx2.sh normal.png normal.ktx2 uastc -- --zstd 18
+./gltf/compress_ktx2.sh normal.png normal.ktx2 uastc --legacy   # 强制走 toktx
+```
+
+## 格式（`--format`）选择注意事项
+
+旧脚本未声明色彩空间，`toktx` 按输入文件推断；v5 必须显式给出 `--format`，它是语义的一部分：
+
+| 贴图类型 | 建议 `--format` | 默认触发的隐式转换 |
+|---|---|---|
+| Base Color / Emissive（PNG 为 sRGB） | `R8G8B8A8_SRGB`（无 alpha 可 `R8G8B8_SRGB`） | 输入若被判定为 linear 会自动转 sRGB 并告警 |
+| Normal / ORM（线性数据） | `R8G8B8A8_UNORM` 或 `R8G8B8_UNORM` | 输入若为 sRGB 会被 **隐式转 linear（视觉有损）并告警** |
+| 仅 RG 的法线（2 通道） | `R8G8_UNORM` | 配合 `--normal-mode` 时输出 X+Y 两通道 |
+
+排查方式：`--warn-on-color-conversions` 显式告警，或 `--fail-on-color-conversions` 让隐式转换直接失败，避免颜色被静默改掉。
+
+## 可选增强（按需加在 `--` 之后）
+
+- UASTC 减小磁盘体积：`-- --zstd 18`（等价旧 `--zcmp 18`；`--zstd`/`--zlib` 不能与 basis-lz 合用）。
+- 法线贴图：`-- --normal-mode`（输出 2 通道 X+Y；shader 需恢复 Z）；长度未归一化时先 `--normalize`。
+- 质量对比：`-- --compare-ssim` / `--compare-psnr` 输出 SSIM/PSNR。
+- 校验：`ktx validate --gltf-basisu out.ktx2`（新增于 rc2，检查 KHR_texture_basisu 的尺寸/布局约束，例如尺寸须为 4 的倍数）；脚本已在 modern 路径自动执行，失败仅告警，`KTX_NO_VALIDATE=1` 可跳过。
+- 查看：`ktx info out.ktx2`；回读：`ktx extract`。
+
+## 确定性 / CI 注意
+
+- 已知问题：GCC 构建的 libktx 在 x86_64 与 arm64 上 zlib deflate 结果可能非逐位一致（跨架构产物哈希不可比）。
+- UASTC RDO 多线程结果每次运行不同；需要可复现时用 `--threads 1`（或 UASTC RDO 的确定性开关）。
+- `ktx create` 的 `--uastc-quality` 与 `--clevel/--qlevel` 默认值相较 `toktx` 有调整；显式传参即可保持旧行为（脚本已固定传入）。
+- 生成 mipmap 时默认 wrap mode 改为 `CLAMP`（与旧 `toktx` 一致）。
+
+## libktx API 变更（仅后续接入 C/C++ 工具时相关）
+
+- `ktxBasisParams.uastc`（bool）→ `codec`（`KTX_BASIS_CODEC_NONE/ETC1S/UASTC_LDR_4x4/UASTC_HDR_4x4/UASTC_HDR_6x6_INTERMEDIATE`）。
+- `ktxBasisParams.compressionLevel` → `etc1sCompressionLevel`。
+- Windows 上 `ktx_off_t` 由无符号改为有符号。
+- DFD JSON 输出字段 `channelType` → `channelId`（影响 `ktx info` / `ktx compare` 的 JSON 解析）。
+- CMake 最低版本 3.23；feature 开关改名并加前缀（`LIBKTX_FEATURE_KTX1/KTX2/VK_UPLOAD/GL_UPLOAD/ETC_UNPACK`）。
+
+## 版本策略建议
+
+v5.0.0-rc2 是预发布版（其遵循的 KTX 规范 Document Revision 5 尚未定稿），不建议直接作为唯一生产版本：
+
+1. **现状保持**：固定 KTX-Software 4.4.x（`toktx` 走脚本 legacy 路径，已兼容）。
+2. **并行试点**：CI 额外安装 5.0.0-rc2，用 `--modern`/默认 `ktx` 路径跑同一批贴图，对比体积、SSIM/PSNR（`--compare-ssim`）与 `ktx validate --gltf-basisu` 结果。
+3. **切换条件**：Cocos Creator 目标版本能导入生成的 KTX2、微信小游戏真机转码正常后，再统一升 v5，脚本无需改动（自动走 modern 路径）。
+4. **回退**：`--legacy` 强制 `toktx`，或把 PATH 中的 `ktx` 移除即回退到 4.x 路径。
+
+## 验收清单
+
+- [ ] `compress_ktx2.sh albedo.png albedo.ktx2 etc1s` → 日志打印 `ktx create --format R8G8B8A8_SRGB --encode basis-lz ... input.png output.ktx2`
+- [ ] `ktx info albedo.ktx2` 显示 BasisLZ、sRGB、含完整 mip 链
+- [ ] `compress_ktx2.sh normal.png normal.ktx2 uastc` → `--encode uastc-ldr-4x4 --uastc-quality 3 --generate-mipmap`，`ktx info` 显示 UASTC LDR 4x4、linear
+- [ ] `ktx validate --gltf-basisu` 对产物返回成功
+- [ ] `-- --zstd 18` 对 uastc 生效；对 etc1s 不生效（应报错，属预期）
+- [ ] 旧环境 `toktx` 仍在时，脚本自动走 legacy 且命令与旧版一致（`--t2 --encode ... OUT IN`）
+- [ ] 产物接入 glTF `KHR_texture_basisu` 并在 Cocos 目标版本 + 真机验证转码

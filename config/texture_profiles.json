@@ -1,0 +1,26 @@
+{
+  "base_color": {
+    "format": "ETC1S_or_ASTC_by_target",
+    "quality": "high_for_hero"
+  },
+  "normal": {
+    "format": "UASTC_then_transcode_to_supported_gpu_format",
+    "quality": "high"
+  },
+  "orm": {
+    "channels": {
+      "R": "occlusion",
+      "G": "roughness",
+      "B": "metallic"
+    }
+  },
+  "mipmap": true,
+  "max_size_by_category": {
+    "hero_vehicle": 4096,
+    "building": 2048,
+    "environment": 2048,
+    "small_prop": 1024,
+    "debris": 512
+  },
+  "warning": "KTX2 container compression is not itself a guarantee of reduced runtime GPU memory."
+}
