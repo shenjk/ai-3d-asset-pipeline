@@ -29,3 +29,6 @@ tmp/
 *.bak
 *.orig
 *.rej
+
+# superpowers
+docs/superpowers/
