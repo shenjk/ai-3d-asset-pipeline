@@ -1,0 +1,85 @@
+{
+  "version": "1.0",
+  "scope": "Optimizing existing GLB files without Blender, plus hand-off rules for Blender deep processing.",
+  "modes": {
+    "cleanup": {
+      "needs_blender": false,
+      "tools": ["gltf-transform"],
+      "command": "gltf/optimize_glb.sh in.glb out.glb",
+      "pipeline": ["prune --keep-leaves true --keep-solid-textures true", "dedup"],
+      "adds_extensions": [],
+      "lossy": false,
+      "notes": "Default and safest quick pass. Keeps named empty nodes (tank turret/muzzle pivots) and solid textures."
+    },
+    "geometry_meshopt": {
+      "needs_blender": false,
+      "tools": ["gltfpack"],
+      "command": "gltf/optimize_glb.sh in.glb out.glb --geometry meshopt",
+      "adds_extensions": ["KHR_mesh_quantization", "EXT_meshopt_compression"],
+      "lossy": true,
+      "notes": "Quantization + meshopt compression. gltfpack inserts unnamed child nodes for split primitives; named nodes/materials/extras are kept with -kn -km -ke."
+    },
+    "geometry_quantize": {
+      "needs_blender": false,
+      "tools": ["gltfpack"],
+      "command": "gltf/optimize_glb.sh in.glb out.glb --geometry quantize",
+      "adds_extensions": ["KHR_mesh_quantization"],
+      "lossy": true,
+      "notes": "Quantization only, no EXT_meshopt_compression. Smaller reduction than meshopt."
+    },
+    "textures_mixed": {
+      "needs_blender": false,
+      "tools": ["gltf-transform", "KTX-Software ktx >= 4.4"],
+      "command": "gltf/optimize_glb.sh in.glb out.glb --textures mixed",
+      "adds_extensions": ["KHR_texture_basisu"],
+      "lossy": true,
+      "normal_slots_uastc": ["normalTexture", "occlusionTexture", "metallicRoughnessTexture"],
+      "color_slots_etc1s": ["baseColorTexture", "emissiveTexture"],
+      "defaults": {
+        "max_size": 0,
+        "etc1s": {"quality": 255, "clevel": 5},
+        "uastc": {"level": 3, "zstd": 18}
+      },
+      "notes": "max_size 0 keeps original resolution; set --max-size per config/texture_profiles.json budgets. KTX2 reduces disk/VRAM only after runtime transcoding."
+    },
+    "blender_deep": {
+      "needs_blender": true,
+      "tools": ["Blender 4.x"],
+      "commands": [
+        "blender -b --python blender/mesh_analyzer.py / material_checker.py / uv_checker.py",
+        "blender -b --python blender/lod_generator.py",
+        "blender -b --python blender/texture_baker.py",
+        "blender -b --python blender/glb_exporter.py"
+      ],
+      "notes": "Import the existing GLB into Blender first (bpy.ops.import_scene.gltf), keep the original GLB, then re-export. Extensions that Blender does not round-trip (meshopt, KTX2, GPU instancing, unusual node structures) may be lost or changed."
+    }
+  },
+  "tool_requirements": {
+    "gltf-transform": "@gltf-transform/cli 4.5.x verified; commands used: inspect, validate, prune, dedup, resize, etc1s, uastc",
+    "gltfpack": "meshoptimizer gltfpack 1.3 verified for geometry (-kn -km -ke -cc -si -noq); npm/node.js builds have NO BasisU support (-tc/-tu unusable). Native build required for gltfpack texture flags.",
+    "ktx": "KTX-Software >= 4.4 `ktx` CLI; gltf-transform 4.5.x spawns `ktx create`. Legacy 4.x `toktx` only is not enough for gltf-transform 4.5.x. See gltf/KTX_CLI_COMPAT.md.",
+    "python": "Python 3.8+ stdlib only for inspect_glb.py / generate_lod.py (no pip packages, no bpy)"
+  },
+  "cocos_guidance": {
+    "default_output": "standard-compatible GLB (cleanup mode adds no extensions)",
+    "advanced_outputs_require_runtime_validation": [
+      "EXT_meshopt_compression",
+      "KHR_mesh_quantization",
+      "KHR_texture_basisu"
+    ],
+    "keep_objects_independent": "Do not flatten/join whole scenes by default; tanks, vehicles and destructible buildings stay separate nodes for culling and logic.",
+    "verify": "Import in Cocos Creator 3.8.4+, check hierarchy names, material slots, LOD switching and real-device GPU memory/load time."
+  },
+  "texture_policy": {
+    "normal": "UASTC (transcode to target GPU format at runtime)",
+    "base_color_emissive": "ETC1S (hero close-ups may use UASTC if artifacts are visible)",
+    "orm": "UASTC; channels R=AO, G=roughness, B=metallic",
+    "resize_budgets_ref": "config/texture_profiles.json max_size_by_category"
+  },
+  "warnings": [
+    "Smaller GLB does not mean better visuals or fewer draw calls; measure in Cocos.",
+    "Do not stack lossy passes repeatedly on the same asset; keep generation-based backups.",
+    "LOD generation without Blender (generate_lod.py via gltfpack -si) simplifies the whole file with one ratio; it does not create per-object LOD groups. Prefer blender/lod_generator.py for hero assets and per-category ratios.",
+    "Blender is not required for: pruning, dedup, quantization, meshopt, KTX2 encoding, texture resize, approximate simplification. Blender is required for: UV unwrap, normal repair/recompute, high-to-low baking, PBR material rebuild, semantic per-object LOD."
+  ]
+}

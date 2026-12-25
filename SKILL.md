@@ -1,6 +1,6 @@
 ---
 name: ai-3d-asset-pipeline
-description: Blender 到 GLB 的写实 3D 资产分析、材质/UV 检查、LOD 生成、贴图烘焙和导出流程。面向 Cocos Creator 3.8.4+、微信小游戏与 PC 的写实中型战场场景。
+description: Blender 到 GLB 的写实 3D 资产分析、材质/UV 检查、LOD 生成、贴图烘焙和导出流程，以及现有 GLB 的免 Blender 优化（清理、几何压缩、KTX2 贴图、近似 LOD、校验）。面向 Cocos Creator 3.8.4+、微信小游戏与 PC 的写实中型战场场景。
 ---
 
 # AI 3D Asset Pipeline Skill
@@ -58,6 +58,19 @@ description: Blender 到 GLB 的写实 3D 资产分析、材质/UV 检查、LOD 
 - GPU 内存、纹理内存；
 - 首屏加载时间和峰值内存；
 - 目标机型帧率与温度表现。
+
+## 现有 GLB 优化路线（无需 Blender）
+
+当输入是已有 `.glb`（AI 生成、下载或上游交付）且没有 `.blend` 时，走 `gltf/` 下的免 Blender 工具；完整说明见 `gltf/GLB_OPTIMIZATION.md`，模式参数见 `config/glb_optimization_profiles.json`。
+
+1. **先分析**：`python gltf/inspect_glb.py tank.glb --output reports/tank_before.json`（只读：Draw Call 估算、三角面、贴图与显存估算、命名空节点、实例化候选、扩展）。
+2. **模式 A 快速清理（默认）**：`./gltf/optimize_glb.sh tank.glb tank_clean.glb`。执行 `prune --keep-leaves true --keep-solid-textures true` + `dedup`，不新增扩展，保留命名空节点（炮塔/炮口枢轴）。
+3. **模式 A+ 几何压缩**：`./gltf/optimize_geometry.sh tank.glb tank_meshopt.glb`（量化 + `EXT_meshopt_compression`）或 `--mode quantize`（仅 `KHR_mesh_quantization`）；可选 `--simplify <ratio>`，减面前后必须检查轮廓与细长件。
+4. **模式 B 纹理优化**：`./gltf/optimize_textures.sh tank.glb tank_ktx2.glb --max-size 1024`（默认 mixed：normal/ORM 槽 UASTC，其余 ETC1S）。需要 `gltf-transform` 与 KTX-Software `ktx` ≥ 4.4；运行时必须支持 `KHR_texture_basisu` 转码。
+5. **无 Blender 近似 LOD**：`python gltf/generate_lod.py tank.glb --category hero`。整文件统一比例简化，不建对象级 LOD 组；hero 资产仍用 `blender/lod_generator.py`。
+6. **模式 C 深度优化（需 Blender）**：只有 UV 重展、法线修复/重算、高低模烘焙、PBR 材质重建、语义化对象级 LOD 才导入 Blender：`bpy.ops.import_scene.gltf(filepath=...)`，保留原始 GLB，并对比往返前后的节点名、层级、材质槽与 UV。
+7. **模式 D Cocos 评估**：用 `inspect_glb.py` 报告结合 `cocos/performance_acceptance.md` 在 Cocos Creator 3.8.4+ 与真机验收；不设通用预算阈值，不默认合并 Mesh/压平层级。
+8. **收尾**：`./gltf/validate_glb.sh <out.glb>` 通过；不覆盖原始 GLB；`--geometry cleanup` 之外的模式都会引入扩展，未在目标 Cocos 版本验证前不要作为默认产物。
 
 ## 禁止事项
 
