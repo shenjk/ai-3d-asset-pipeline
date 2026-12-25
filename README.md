@@ -57,7 +57,15 @@ ai-3d-asset-pipeline/
 │   ├── RUNTIME_OPTIMIZATION.md
 │   └── performance_acceptance.md
 └── reports/
-    └── .gitkeep
+    ├── .gitkeep
+    └── visual_check/          # 目视/画质核验证据（gltf/GLB_OPTIMIZATION.md §5）
+        ├── 01_texture_basecolor_crop.jpg
+        ├── 02_render_full_orig_vs_std.jpg
+        ├── 03_render_close_orig_vs_std.jpg
+        ├── 04_render_raking_normal_direction.jpg
+        ├── 05_render_side_orig_vs_simplify.jpg
+        ├── 06_thinparts_crops_orig_vs_simplify.jpg
+        └── visual_check.json
 ```
 
 ## 环境要求
