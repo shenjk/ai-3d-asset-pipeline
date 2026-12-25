@@ -26,6 +26,20 @@ BASIC_TEXTURE_SLOTS = (
     "occlusionTexture", "emissiveTexture",
 )
 
+# Profile rules (verified against the target runtime; see cocos/INTEGRATION.md).
+COCOS_3_8_8_PROFILE = "cocos-3.8.8"
+# Extensions the Cocos Creator 3.8.8 glTF importer accepts in extensionsUsed.
+COCOS_3_8_8_USED_WHITELIST = (
+    "KHR_lights_punctual",
+    "KHR_materials_pbrSpecularGlossiness",
+    "KHR_materials_unlit",
+    "KHR_texture_transform",
+    "CESIUM_RTC",
+    "WEB3D_quantized_attributes",
+)
+COCOS_3_8_8_IMAGE_FORMATS = ("png", "jpeg")
+PROFILE_NAMES = (COCOS_3_8_8_PROFILE,)
+
 
 class GlbError(Exception):
     pass
@@ -239,8 +253,14 @@ def _accessor_bytes(doc, accessor):
     return comp * num * count
 
 
-def analyze(path):
-    """Analyze a GLB and return a JSON-serializable report dict."""
+def analyze(path, profile=None):
+    """Analyze a GLB and return a JSON-serializable report dict.
+
+    profile: None or one of PROFILE_NAMES ("cocos-3.8.8"). When given, the
+    report gains a "compatibility" block: {"profile", "ok", "issues"}.
+    """
+    if profile is not None and profile not in PROFILE_NAMES:
+        raise ValueError("unknown profile: %s (expected one of: %s)" % (profile, ", ".join(PROFILE_NAMES)))
     doc, bin_chunk, file_size, glb_version = read_glb(path)
     asset = doc.get("asset") or {}
     accessors = doc.get("accessors") or []
@@ -525,7 +545,38 @@ def analyze(path):
         },
         "warnings": warnings,
     }
+    if profile == COCOS_3_8_8_PROFILE:
+        report["compatibility"] = _cocos_3_8_8_compatibility(report)
+    else:
+        report["compatibility"] = None
     return report
+
+
+def _cocos_3_8_8_compatibility(report):
+    """Check the report against what Cocos Creator 3.8.8 can import.
+
+    Rules (from the 2026-12-25 import test, see gltf/GLB_OPTIMIZATION.md 2.5):
+      - extensionsRequired must be empty (only extension-free standard GLB)
+      - extensionsUsed must stay inside the importer's whitelist
+      - embedded images must be PNG or JPEG (no KTX2 / WebP / AVIF)
+    """
+    issues = []
+    ext = report["extensions"]
+    required = ext.get("required") or []
+    if required:
+        issues.append("extensionsRequired must be empty for Cocos Creator 3.8.8; found: %s" % ", ".join(required))
+    bad_used = [e for e in (ext.get("used") or []) if e not in COCOS_3_8_8_USED_WHITELIST]
+    if bad_used:
+        issues.append("extensionsUsed has extension(s) not supported by Cocos Creator 3.8.8: %s" % ", ".join(bad_used))
+    bad_images = []
+    for img in report["textures"]["images"]:
+        fmt = img.get("format")
+        if fmt not in COCOS_3_8_8_IMAGE_FORMATS:
+            label = img.get("name") or ("image#%d" % img["index"])
+            bad_images.append("%s (%s)" % (label, fmt or "unknown"))
+    if bad_images:
+        issues.append("image(s) must be PNG/JPEG for Cocos Creator 3.8.8; found: %s" % ", ".join(bad_images))
+    return {"profile": COCOS_3_8_8_PROFILE, "ok": not issues, "issues": issues}
 
 
 def _material_texture_refs(mat):
@@ -570,6 +621,14 @@ def summarize(report):
     used = ", ".join(report["extensions"]["used"]) or "-"
     req = ", ".join(report["extensions"]["required"]) or "-"
     lines.append("  extensions: used=[%s] required=[%s]" % (used, req))
+    compat = report.get("compatibility")
+    if compat:
+        if compat["ok"]:
+            lines.append("  compatibility[%s]: OK" % compat["profile"])
+        else:
+            lines.append("  compatibility[%s]: FAILED (%d issue(s))" % (compat["profile"], len(compat["issues"])))
+            for issue in compat["issues"]:
+                lines.append("    - " + issue)
     h = report["hierarchy"]
     if h["instancingCandidates"]:
         lines.append("  instancing candidates: %s" % ", ".join(
@@ -589,11 +648,16 @@ def main(argv=None):
     p = argparse.ArgumentParser(description="Inspect an existing GLB without Blender (read-only).")
     p.add_argument("input", help="input .glb")
     p.add_argument("--output", default="", help="write JSON report to this path")
+    p.add_argument("--profile", default="none",
+                   help="compatibility profile to check: none | cocos-3.8.8 (default: none)")
+    p.add_argument("--strict-profile", action="store_true",
+                   help="exit with code 3 when the profile check has issues")
     p.add_argument("--json", action="store_true", dest="json_stdout", help="print JSON report to stdout instead of summary")
     p.add_argument("--quiet", action="store_true", help="suppress summary output")
     args = p.parse_args(argv)
+    profile = None if args.profile in ("", "none") else args.profile
     try:
-        report = analyze(args.input)
+        report = analyze(args.input, profile=profile)
     except (GlbError, OSError, ValueError, KeyError) as exc:
         print("ERROR: %s" % exc, file=sys.stderr)
         return 2
@@ -608,6 +672,10 @@ def main(argv=None):
         with open(args.output, "w", encoding="utf-8") as f:
             json.dump(report, f, ensure_ascii=False, indent=2)
         print("Report written: %s" % args.output)
+    compat = report.get("compatibility")
+    if args.strict_profile and compat and not compat["ok"]:
+        print("PROFILE CHECK FAILED [%s]: %s" % (compat["profile"], "; ".join(compat["issues"])), file=sys.stderr)
+        return 3
     return 0
 
 

@@ -35,6 +35,10 @@ def load_ratios(profile_path, category):
     except OSError as exc:
         raise SystemExit("ERROR: cannot read LOD profile %s: %s" % (profile_path, exc))
     ratios = data.get(category)
+    if isinstance(ratios, dict):
+        ratio_keys = [k for k, v in data.items() if isinstance(v, list)]
+        raise SystemExit("ERROR: '%s' in %s is a metadata block, not a ratio list. Ratio categories: %s"
+                         % (category, profile_path, ", ".join(ratio_keys)))
     if not isinstance(ratios, list) or not ratios:
         raise SystemExit("ERROR: category '%s' not found in %s" % (category, profile_path))
     return [float(r) for r in ratios]
@@ -100,7 +104,7 @@ def main(argv=None):
     lods = []
     failed = False
     for i, ratio in enumerate(ratios, start=1):
-        out_path = os.path.join(out_dir, "%s_LOD%d.glb" % (stem, i))
+        out_path = os.path.join(out_dir, "%s_lod%d.glb" % (stem, i))
         if os.path.exists(out_path) and not args.force:
             print("ERROR: output exists: %s (use --force to overwrite)" % out_path, file=sys.stderr)
             return 1

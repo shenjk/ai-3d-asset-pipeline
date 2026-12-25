@@ -1,6 +1,70 @@
 {
-  "version": "1.0",
+  "version": "1.1",
   "scope": "Optimizing existing GLB files without Blender, plus hand-off rules for Blender deep processing.",
+  "default_profile": "cocos-3.8.8",
+  "profiles": {
+    "cocos-3.8.8": {
+      "description": "Extension-free standard GLB for Cocos Creator 3.8.8 (verified 2026-12-25). Default in optimize_glb.sh / optimize_geometry.sh / optimize_textures.sh / validate_glb.sh.",
+      "extensions_required": [],
+      "extensions_used_whitelist": [
+        "KHR_lights_punctual",
+        "KHR_materials_pbrSpecularGlossiness",
+        "KHR_materials_unlit",
+        "KHR_texture_transform",
+        "CESIUM_RTC",
+        "WEB3D_quantized_attributes"
+      ],
+      "image_formats": ["png", "jpeg"],
+      "allow_extension_modes": false,
+      "blocked_modes": [
+        "geometry quantize (KHR_mesh_quantization)",
+        "geometry meshopt (EXT_meshopt_compression)",
+        "textures mixed|etc1s|uastc (KHR_texture_basisu)"
+      ]
+    },
+    "open": {
+      "description": "Any runtime verified to support the extensions actually written; unlocks quantize/meshopt/KTX2 modes.",
+      "allow_extension_modes": true
+    }
+  },
+  "cocos_3_8_8": {
+    "verified": "2026-12-25, Cocos Creator 3.8.8 (C:/ProgramData/cocos/editors/Creator/3.8.8), import test in E:/projects/Rubiks_Cube temp folder",
+    "supported_extensions_used": [
+      "KHR_lights_punctual",
+      "KHR_materials_pbrSpecularGlossiness",
+      "KHR_materials_unlit",
+      "KHR_texture_transform",
+      "CESIUM_RTC",
+      "WEB3D_quantized_attributes"
+    ],
+    "unsupported": {
+      "KHR_texture_basisu": "embedded KTX2 images fail with 'Unknown image type'; standalone .ktx2 imports only as generic cc.Asset",
+      "EXT_meshopt_compression": "whole GLB import fails ('Start offset ... outside the bounds of the bufferRange')",
+      "KHR_mesh_quantization": "reported unsupported; geometry treated as unquantized"
+    },
+    "allowed_image_formats": ["png", "jpeg"],
+    "importer_options": "meshOptimize / meshCompress / meshSimplify / meshCluster / lods are Cocos-side import settings; see cocos/IMPORT_SETTINGS.md",
+    "texture_compression": "Let Cocos build-time platform texture compression (ASTC/ETC2) handle GPU formats; do not pre-encode KTX2 into the GLB.",
+    "default_commands": {
+      "cleanup": "gltf/optimize_glb.sh in.glb out.glb",
+      "geometry_standard": "gltf/optimize_glb.sh in.glb out.glb --geometry standard [--simplify 0.5 --lock-border]",
+      "textures_standard": "gltf/optimize_glb.sh in.glb out.glb --textures standard [--max-size 1024 --jpeg-quality 88]",
+      "normalize_from_advanced": "gltf/normalize_glb.sh in_advanced.glb out_std.glb",
+      "validate": "gltf/validate_glb.sh out.glb --profile cocos-3.8.8"
+    }
+  },
+  "cocos_budget": {
+    "note": "Starting reference only, NOT measured on device. Calibrate on the lowest target device per cocos/performance_acceptance.md; small files do not imply better FPS or GPU memory.",
+    "draw_calls_per_frame": {"mobile_low": 150, "mobile_mid": 300, "pc_mid": 1500},
+    "texture_max_size": {"baseColor": 2048, "normal": 2048, "orm": 1024, "emissive": 1024, "hero_closeup": 4096},
+    "texture_decoded_limit_mb": {"mobile_low": 96, "mobile_mid": 192, "pc_mid": 512},
+    "triangles_per_hero_asset": {"lod0": 60000, "lod1": 30000, "lod2": 12000, "lod3": 4000},
+    "notes": [
+      "2048x2048 RGBA8 decodes to ~16 MiB in GPU memory regardless of PNG/JPEG/KTX2 on disk.",
+      "Keep Normal/ORM as PNG: JPEG blocks corrupt data textures.",
+      "Count draw calls from inspect_glb.py drawCallsEstimate (per primitive, per unique mesh node instance)."
+    ]
+  },
   "modes": {
     "cleanup": {
       "needs_blender": false,
@@ -11,28 +75,49 @@
       "lossy": false,
       "notes": "Default and safest quick pass. Keeps named empty nodes (tank turret/muzzle pivots) and solid textures."
     },
-    "geometry_meshopt": {
+    "geometry_standard": {
       "needs_blender": false,
-      "tools": ["gltfpack"],
-      "command": "gltf/optimize_glb.sh in.glb out.glb --geometry meshopt",
-      "adds_extensions": ["KHR_mesh_quantization", "EXT_meshopt_compression"],
+      "tools": ["gltf-transform"],
+      "command": "gltf/optimize_glb.sh in.glb out.glb --geometry standard [--simplify 0.5 --lock-border] [--weld]",
+      "pipeline": ["weld (optional, opt-in)", "simplify --ratio --error --lock-border (optional)", "reorder --target performance"],
+      "adds_extensions": [],
       "lossy": true,
-      "notes": "Quantization + meshopt compression. gltfpack inserts unnamed child nodes for split primitives; named nodes/materials/extras are kept with -kn -km -ke."
+      "notes": "Default geometry mode of optimize_geometry.sh. Adds no extensions and keeps hierarchy/named nodes. weld is opt-in because it can grow small files (sample GLB: 5.6 KB -> 9.35 KB). simplify error default 0.001 of mesh radius."
+    },
+    "textures_standard": {
+      "needs_blender": false,
+      "tools": ["gltf-transform"],
+      "command": "gltf/optimize_glb.sh in.glb out.glb --textures standard [--max-size 1024 --jpeg-quality 88]",
+      "pipeline": ["resize (optional)", "jpeg --formats png --slots {baseColorTexture,emissiveTexture} --quality 88"],
+      "adds_extensions": [],
+      "lossy": true,
+      "notes": "Default texture mode of optimize_textures.sh. Only PNG in opaque BaseColor/Emissive slots becomes JPEG; Normal/ORM/occlusion stay PNG. If any material uses alphaMode MASK/BLEND, BaseColor is kept PNG and only Emissive is converted. JPEG reduces download size, not GPU memory."
     },
     "geometry_quantize": {
       "needs_blender": false,
       "tools": ["gltfpack"],
-      "command": "gltf/optimize_glb.sh in.glb out.glb --geometry quantize",
+      "command": "gltf/optimize_glb.sh in.glb out.glb --geometry quantize --allow-extensions",
       "adds_extensions": ["KHR_mesh_quantization"],
       "lossy": true,
-      "notes": "Quantization only, no EXT_meshopt_compression. Smaller reduction than meshopt."
+      "requires_allow_extensions": true,
+      "notes": "Quantization only, no EXT_meshopt_compression. Cocos Creator 3.8.8 does not support KHR_mesh_quantization."
+    },
+    "geometry_meshopt": {
+      "needs_blender": false,
+      "tools": ["gltfpack"],
+      "command": "gltf/optimize_glb.sh in.glb out.glb --geometry meshopt --allow-extensions",
+      "adds_extensions": ["KHR_mesh_quantization", "EXT_meshopt_compression"],
+      "lossy": true,
+      "requires_allow_extensions": true,
+      "notes": "Quantization + meshopt compression. gltfpack inserts unnamed child nodes for split primitives; named nodes/materials/extras are kept with -kn -km -ke. Cocos Creator 3.8.8 fails to import."
     },
     "textures_mixed": {
       "needs_blender": false,
       "tools": ["gltf-transform", "KTX-Software ktx >= 4.4"],
-      "command": "gltf/optimize_glb.sh in.glb out.glb --textures mixed",
+      "command": "gltf/optimize_glb.sh in.glb out.glb --textures mixed --allow-extensions",
       "adds_extensions": ["KHR_texture_basisu"],
       "lossy": true,
+      "requires_allow_extensions": true,
       "normal_slots_uastc": ["normalTexture", "occlusionTexture", "metallicRoughnessTexture"],
       "color_slots_etc1s": ["baseColorTexture", "emissiveTexture"],
       "defaults": {
@@ -40,7 +125,16 @@
         "etc1s": {"quality": 255, "clevel": 5},
         "uastc": {"level": 3, "zstd": 18}
       },
-      "notes": "max_size 0 keeps original resolution; set --max-size per config/texture_profiles.json budgets. KTX2 reduces disk/VRAM only after runtime transcoding."
+      "notes": "max_size 0 keeps original resolution; set --max-size per config/texture_profiles.json budgets. KTX2 reduces disk/VRAM only after runtime transcoding. Cocos Creator 3.8.8 cannot read KHR_texture_basisu."
+    },
+    "normalize": {
+      "needs_blender": false,
+      "tools": ["gltf-transform"],
+      "command": "gltf/normalize_glb.sh in.glb out.glb",
+      "pipeline": ["ktxdecompress", "dequantize", "prune --keep-leaves true --keep-solid-textures true", "dedup", "validate_glb.sh --profile cocos-3.8.8"],
+      "adds_extensions": [],
+      "lossy": false,
+      "notes": "Converts KTX2 -> PNG and quantization -> float32. Refuses EXT_meshopt_compression (not undoable without re-export)."
     },
     "blender_deep": {
       "needs_blender": true,
@@ -55,13 +149,13 @@
     }
   },
   "tool_requirements": {
-    "gltf-transform": "@gltf-transform/cli 4.5.x verified; commands used: inspect, validate, prune, dedup, resize, etc1s, uastc",
+    "gltf-transform": "@gltf-transform/cli 4.5.x verified; commands used: inspect, validate, prune, dedup, resize, etc1s, uastc, reorder, simplify, weld, jpeg, ktxdecompress, dequantize",
     "gltfpack": "meshoptimizer gltfpack 1.3 verified for geometry (-kn -km -ke -cc -si -noq); npm/node.js builds have NO BasisU support (-tc/-tu unusable). Native build required for gltfpack texture flags.",
     "ktx": "KTX-Software >= 4.4 `ktx` CLI; gltf-transform 4.5.x spawns `ktx create`. Legacy 4.x `toktx` only is not enough for gltf-transform 4.5.x. See gltf/KTX_CLI_COMPAT.md.",
     "python": "Python 3.8+ stdlib only for inspect_glb.py / generate_lod.py (no pip packages, no bpy)"
   },
   "cocos_guidance": {
-    "default_output": "standard-compatible GLB (cleanup mode adds no extensions)",
+    "default_output": "standard-compatible GLB (extension-free, PNG/JPEG images)",
     "verified_cocos_3_8_8": "Tested 2026-12-25 in Cocos Creator 3.8.8: KHR_texture_basisu -> embedded images fail ('Unknown image type'), textures become placeholders; EXT_meshopt_compression -> whole GLB import fails; KHR_mesh_quantization -> unsupported warning; standalone .ktx2 imports only as generic cc.Asset. Only the extension-free standard GLB (PNG/JPEG) imports cleanly.",
     "advanced_outputs_require_runtime_validation": [
       "EXT_meshopt_compression",
@@ -69,18 +163,18 @@
       "KHR_texture_basisu"
     ],
     "keep_objects_independent": "Do not flatten/join whole scenes by default; tanks, vehicles and destructible buildings stay separate nodes for culling and logic.",
-    "verify": "Import in Cocos Creator 3.8.4+ (3.8.8 tested), check hierarchy names, material slots, LOD switching and real-device GPU memory/load time. For Cocos 3.8.x deliver extension-free GLB only and use the engine's build-time texture compression."
+    "verify": "Import in Cocos Creator 3.8.4+ (3.8.8 tested), run validate_glb.sh --profile cocos-3.8.8, check hierarchy names, material slots, LOD switching and real-device GPU memory/load time. For Cocos 3.8.x deliver extension-free GLB only and use the engine's build-time texture compression."
   },
   "texture_policy": {
-    "normal": "UASTC (transcode to target GPU format at runtime)",
-    "base_color_emissive": "ETC1S (hero close-ups may use UASTC if artifacts are visible)",
-    "orm": "UASTC; channels R=AO, G=roughness, B=metallic",
+    "normal": "PNG for Cocos targets; UASTC only for KTX2-capable runtimes",
+    "base_color_emissive": "JPEG (opaque slots) for Cocos targets; ETC1S for KTX2-capable runtimes",
+    "orm": "PNG (cocos) / UASTC (ktx2); channels R=AO, G=roughness, B=metallic",
     "resize_budgets_ref": "config/texture_profiles.json max_size_by_category"
   },
   "warnings": [
     "Smaller GLB does not mean better visuals or fewer draw calls; measure in Cocos.",
     "Do not stack lossy passes repeatedly on the same asset; keep generation-based backups.",
     "LOD generation without Blender (generate_lod.py via gltfpack -si) simplifies the whole file with one ratio; it does not create per-object LOD groups. Prefer blender/lod_generator.py for hero assets and per-category ratios.",
-    "Blender is not required for: pruning, dedup, quantization, meshopt, KTX2 encoding, texture resize, approximate simplification. Blender is required for: UV unwrap, normal repair/recompute, high-to-low baking, PBR material rebuild, semantic per-object LOD."
+    "Blender is not required for: pruning, dedup, vertex reorder, simplification, quantization, meshopt, KTX2 encoding/decompression, dequantize, texture resize, JPEG re-encode, approximate simplification. Blender is required for: UV unwrap, normal repair/recompute, high-to-low baking, PBR material rebuild, semantic per-object LOD, undoing EXT_meshopt_compression."
   ]
 }

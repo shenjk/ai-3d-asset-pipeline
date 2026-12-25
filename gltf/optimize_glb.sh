@@ -2,13 +2,19 @@
 set -euo pipefail
 
 # Quick optimizer for an existing GLB (no Blender source required).
-# Composes optional passes; the default is a lossless, standard-compatible
-# cleanup (no new glTF extensions):
+# Composes optional passes; the default targets Cocos Creator 3.8.x and adds
+# NO glTF extensions:
 #
-#   default            prune unused resources + dedup (gltf-transform)
-#   --geometry meshopt gltfpack quantization + EXT_meshopt_compression
-#   --geometry quantize gltfpack quantization only (KHR_mesh_quantization)
-#   --textures mixed   KTX2 encode: normal/ORM -> UASTC, color -> ETC1S
+#   default (profile cocos-3.8.8)  prune unused resources + dedup
+#   --geometry standard            gltf-transform reorder (optional --weld /
+#                                  --simplify); extension-free
+#   --geometry quantize|meshopt    gltfpack; adds KHR_mesh_quantization
+#                                  (+ EXT_meshopt_compression) - needs
+#                                  --allow-extensions under cocos-3.8.8
+#   --textures standard            resize + JPEG for opaque BaseColor/Emissive;
+#                                  Normal/ORM stay PNG; extension-free
+#   --textures mixed|etc1s|uastc   KTX2 (KHR_texture_basisu) - needs
+#                                  --allow-extensions under cocos-3.8.8
 #
 # The source GLB is never overwritten (input == output is rejected).
 #
@@ -16,43 +22,55 @@ set -euo pipefail
 #   ./optimize_glb.sh <input.glb> <output.glb> [options]
 #
 # Options:
-#   --geometry cleanup|none|quantize|meshopt   default: cleanup
-#   --textures none|mixed|etc1s|uastc          default: none
-#   --simplify <ratio>      Lossy geometry simplification (requires quantize/meshopt)
-#   --max-error <fraction>  Simplification max error (default 0.01)
-#   --lock-border           Lock borders during simplification
-#   --max-size <px>         Resize PNG/JPEG textures before KTX2 encoding (0 = keep)
-#   --quality <1-255>       ETC1S quality (default 255)
-#   --clevel <0-5>          ETC1S level (default 5)
-#   --uastc-level <0-4>     UASTC level (default 3)
-#   --zstd <1-22>           UASTC zstd level (default 18)
-#   --report-dir <dir>      Write inspect JSON before/after (<stem>_before.json / _after.json)
-#   --force                 Overwrite existing output
-#   -h, --help              Show this help
+#   --profile cocos-3.8.8|open    default: cocos-3.8.8 (blocks extension-adding
+#                                 modes unless --allow-extensions is given)
+#   --geometry cleanup|none|standard|quantize|meshopt   default: cleanup
+#   --textures none|standard|mixed|etc1s|uastc          default: none
+#   --weld                        geometry standard: weld identical vertices
+#   --simplify <ratio>            Lossy simplification (standard or quantize/meshopt)
+#   --max-error <fraction>        Simplification error limit
+#                                 (standard default 0.001 of mesh radius;
+#                                  gltfpack default 0.01 of mesh extent)
+#   --lock-border                 Lock borders during simplification
+#   --max-size <px>               Resize PNG/JPEG textures (0 = keep)
+#   --jpeg-quality <1-100>        textures standard JPEG quality (default 88)
+#   --quality <1-255>             ETC1S quality (default 255)
+#   --clevel <0-5>                ETC1S level (default 5)
+#   --uastc-level <0-4>           UASTC level (default 3)
+#   --zstd <1-22>                 UASTC zstd level (default 18)
+#   --allow-extensions            Permit extension-adding modes
+#   --report-dir <dir>            Write inspect JSON before/after
+#   --force                       Overwrite existing output
+#   -h, --help                    Show this help
 
 usage() {
   cat <<'EOF'
 Usage: ./optimize_glb.sh <input.glb> <output.glb> [options]
 
-Default (no flags): lossless cleanup only - prune unreferenced data + dedup.
-No new glTF extensions are added, hierarchy and named empty pivots are kept.
+Default (profile cocos-3.8.8, no flags): lossless cleanup only - prune
+unreferenced data + dedup. No glTF extensions, hierarchy and named empty
+pivots are kept; output imports in Cocos Creator 3.8.8.
 
-  --geometry cleanup|none|quantize|meshopt  default cleanup (gltf-transform prune+dedup)
-  --textures none|mixed|etc1s|uastc         default none (mixed: normal/ORM UASTC, color ETC1S)
-  --simplify <ratio>                        lossy simplification (requires --geometry quantize|meshopt)
-  --max-error <fraction>                    simplification error limit (default 0.01)
-  --lock-border                             lock borders during simplification
-  --max-size <px>                           resize textures before KTX2 encoding (0 = keep)
-  --quality/--clevel/--uastc-level/--zstd   encoder tuning (255 / 5 / 3 / 18)
-  --report-dir <dir>                        inspect reports before/after
-  --force                                   overwrite existing output
-  -h, --help                                Show this help
+  --profile cocos-3.8.8|open            default cocos-3.8.8
+  --geometry cleanup|none|standard|quantize|meshopt   default cleanup
+  --textures none|standard|mixed|etc1s|uastc          default none
+  --weld                  geometry standard: weld identical vertices
+  --simplify <ratio>      lossy simplification (needs --geometry standard|quantize|meshopt)
+  --max-error <fraction>  simplification error limit
+  --lock-border           lock borders during simplification
+  --max-size <px>         resize PNG/JPEG textures (0 = keep)
+  --jpeg-quality <1-100>  JPEG quality for BaseColor/Emissive (standard textures, default 88)
+  --quality/--clevel/--uastc-level/--zstd   KTX2 encoder tuning (255 / 5 / 3 / 18)
+  --allow-extensions      allow KHR_mesh_quantization / EXT_meshopt_compression / KHR_texture_basisu
+  --report-dir <dir>      inspect reports before/after
+  --force                 overwrite existing output
+  -h, --help              Show this help
 
 Examples:
   ./optimize_glb.sh tank.glb tank_clean.glb
-  ./optimize_glb.sh tank.glb tank_meshopt.glb --geometry meshopt
-  ./optimize_glb.sh tank.glb tank_ktx2.glb --textures mixed --max-size 1024
-  ./optimize_glb.sh tank.glb tank_all.glb --geometry meshopt --textures mixed --report-dir reports
+  ./optimize_glb.sh tank.glb tank_std.glb --geometry standard --textures standard
+  ./optimize_glb.sh tank.glb tank_std.glb --geometry standard --simplify 0.5 --lock-border
+  ./optimize_glb.sh tank.glb tank_ktx2.glb --textures mixed --max-size 1024 --allow-extensions
 EOF
 }
 
@@ -65,31 +83,39 @@ IN="$1"
 OUT="$2"
 shift 2
 
+PROFILE="cocos-3.8.8"
 GEOMETRY="cleanup"
 TEXTURES="none"
+WELD=0
 SIMPLIFY=""
-MAX_ERROR="0.01"
+MAX_ERROR=""
 LOCK_BORDER=0
 MAX_SIZE=0
+JPEG_QUALITY=88
 QUALITY=255
 CLEVEL=5
 UASTC_LEVEL=3
 ZSTD=18
+ALLOW_EXTENSIONS="${ALLOW_EXTENSIONS:-0}"
 REPORT_DIR=""
 FORCE=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --profile) PROFILE="${2:?--profile requires a value}"; shift 2 ;;
     --geometry) GEOMETRY="${2:?--geometry requires a value}"; shift 2 ;;
     --textures) TEXTURES="${2:?--textures requires a value}"; shift 2 ;;
+    --weld) WELD=1; shift ;;
     --simplify) SIMPLIFY="${2:?--simplify requires a value}"; shift 2 ;;
     --max-error) MAX_ERROR="${2:?--max-error requires a value}"; shift 2 ;;
     --lock-border) LOCK_BORDER=1; shift ;;
     --max-size) MAX_SIZE="${2:?--max-size requires a value}"; shift 2 ;;
+    --jpeg-quality) JPEG_QUALITY="${2:?--jpeg-quality requires a value}"; shift 2 ;;
     --quality) QUALITY="${2:?--quality requires a value}"; shift 2 ;;
     --clevel) CLEVEL="${2:?--clevel requires a value}"; shift 2 ;;
     --uastc-level) UASTC_LEVEL="${2:?--uastc-level requires a value}"; shift 2 ;;
     --zstd) ZSTD="${2:?--zstd requires a value}"; shift 2 ;;
+    --allow-extensions) ALLOW_EXTENSIONS=1; shift ;;
     --report-dir) REPORT_DIR="${2:?--report-dir requires a value}"; shift 2 ;;
     --force) FORCE=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -97,17 +123,37 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-# Legacy positional mode flag compatibility: optimize_glb.sh in.glb out.glb
-case "$GEOMETRY" in cleanup|none|quantize|meshopt) ;; *)
-  echo "ERROR: --geometry must be cleanup, none, quantize or meshopt" >&2; exit 2 ;; esac
-case "$TEXTURES" in none|mixed|etc1s|uastc) ;; *)
-  echo "ERROR: --textures must be none, mixed, etc1s or uastc" >&2; exit 2 ;; esac
-if [[ -n "$SIMPLIFY" && "$GEOMETRY" == "cleanup" ]]; then
-  echo "ERROR: --simplify requires --geometry quantize or meshopt (gltfpack)." >&2
-  echo "       For extension-free simplified copies use gltf/generate_lod.py instead." >&2
+case "$PROFILE" in cocos-3.8.8|open) ;; *)
+  echo "ERROR: --profile must be cocos-3.8.8 or open" >&2; exit 2 ;; esac
+case "$GEOMETRY" in cleanup|none|standard|quantize|meshopt) ;; *)
+  echo "ERROR: --geometry must be cleanup, none, standard, quantize or meshopt" >&2; exit 2 ;; esac
+case "$TEXTURES" in none|standard|mixed|etc1s|uastc) ;; *)
+  echo "ERROR: --textures must be none, standard, mixed, etc1s or uastc" >&2; exit 2 ;; esac
+
+EXT_GEOM=0
+[[ "$GEOMETRY" == "quantize" || "$GEOMETRY" == "meshopt" ]] && EXT_GEOM=1
+EXT_TEX=0
+[[ "$TEXTURES" == "mixed" || "$TEXTURES" == "etc1s" || "$TEXTURES" == "uastc" ]] && EXT_TEX=1
+
+if [[ "$PROFILE" == "cocos-3.8.8" && "$ALLOW_EXTENSIONS" != "1" ]]; then
+  if [[ $EXT_GEOM -eq 1 || $EXT_TEX -eq 1 ]]; then
+    echo "ERROR: profile cocos-3.8.8 forbids extension-adding outputs (requested geometry=$GEOMETRY textures=$TEXTURES)." >&2
+    echo "       Cocos Creator 3.8.8 does not support KHR_mesh_quantization / EXT_meshopt_compression / KHR_texture_basisu (verified 2026-12-25)." >&2
+    echo "       Use --geometry standard / --textures standard, or pass --allow-extensions (or --profile open) for a runtime verified to support them." >&2
+    exit 2
+  fi
+fi
+
+if [[ -n "$SIMPLIFY" && ( "$GEOMETRY" == "cleanup" || "$GEOMETRY" == "none" ) ]]; then
+  echo "ERROR: --simplify requires --geometry standard (extension-free) or quantize/meshopt." >&2
+  echo "       For per-file LOD copies use gltf/generate_lod.py instead." >&2
   exit 2
 fi
-if [[ "$GEOMETRY" == "none" && "$TEXTURES" == "none" ]]; then
+if [[ $WELD -eq 1 && "$GEOMETRY" != "standard" ]]; then
+  echo "ERROR: --weld requires --geometry standard." >&2
+  exit 2
+fi
+if [[ "$GEOMETRY" == "none" && "$TEXTURES" == "none" && -z "$SIMPLIFY" ]]; then
   echo "ERROR: nothing to do (both --geometry and --textures are none)." >&2
   exit 2
 fi
@@ -130,17 +176,17 @@ fi
 
 # --- tool availability ------------------------------------------------------
 NEED_TF=0
-[[ "$GEOMETRY" == "cleanup" ]] && NEED_TF=1
-[[ "$TEXTURES" != "none" || "$MAX_SIZE" != "0" ]] && NEED_TF=1
+[[ "$GEOMETRY" == "cleanup" || "$GEOMETRY" == "standard" ]] && NEED_TF=1
+[[ "$TEXTURES" != "none" ]] && NEED_TF=1
 if [[ $NEED_TF -eq 1 ]]; then
   command -v gltf-transform >/dev/null 2>&1 || {
     echo "ERROR: gltf-transform not found. Install with: npm install -g @gltf-transform/cli" >&2; exit 1; }
 fi
-if [[ "$GEOMETRY" == "quantize" || "$GEOMETRY" == "meshopt" ]]; then
+if [[ $EXT_GEOM -eq 1 ]]; then
   command -v gltfpack >/dev/null 2>&1 || {
     echo "ERROR: gltfpack not found. Install meshoptimizer gltfpack (native build)." >&2; exit 1; }
 fi
-if [[ "$TEXTURES" != "none" ]]; then
+if [[ $EXT_TEX -eq 1 ]]; then
   command -v ktx >/dev/null 2>&1 || {
     echo "ERROR: KTX-Software CLI 'ktx' not found (required for KTX2 encoding via gltf-transform)." >&2; exit 1; }
 fi
@@ -185,11 +231,17 @@ step_cleanup() {
 step_geometry() {
   next_tmp; local out="$LAST_TMP"
   local args=(--mode "$GEOMETRY")
+  if [[ $WELD -eq 1 ]]; then
+    args+=(--weld)
+  fi
   if [[ -n "$SIMPLIFY" ]]; then
-    args+=(--simplify "$SIMPLIFY" --max-error "$MAX_ERROR")
+    args+=(--simplify "$SIMPLIFY")
     if [[ $LOCK_BORDER -eq 1 ]]; then
       args+=(--lock-border)
     fi
+  fi
+  if [[ -n "$MAX_ERROR" ]]; then
+    args+=(--max-error "$MAX_ERROR")
   fi
   "$SCRIPT_DIR/optimize_geometry.sh" "$CUR" "$out" "${args[@]}"
   CUR="$out"
@@ -197,10 +249,11 @@ step_geometry() {
 
 step_textures() {
   next_tmp; local out="$LAST_TMP"
-  local args=(--mode "$TEXTURES" --quality "$QUALITY" --clevel "$CLEVEL"
+  local args=(--mode "$TEXTURES" --max-size "$MAX_SIZE" --jpeg-quality "$JPEG_QUALITY"
+              --quality "$QUALITY" --clevel "$CLEVEL"
               --uastc-level "$UASTC_LEVEL" --zstd "$ZSTD")
-  if [[ "$MAX_SIZE" != "0" ]]; then
-    args+=(--max-size "$MAX_SIZE")
+  if [[ "$ALLOW_EXTENSIONS" == "1" ]]; then
+    args+=(--allow-extensions)
   fi
   "$SCRIPT_DIR/optimize_textures.sh" "$CUR" "$out" "${args[@]}"
   CUR="$out"
@@ -208,7 +261,7 @@ step_textures() {
 
 case "$GEOMETRY" in
   cleanup) step_cleanup ;;
-  quantize|meshopt) step_geometry ;;
+  standard|quantize|meshopt) step_geometry ;;
   none) ;;
 esac
 if [[ "$TEXTURES" != "none" ]]; then
@@ -222,9 +275,13 @@ fi
 mv -f "$CUR" "$OUT"
 trap - EXIT
 cleanup
+if [[ -n "$PYTHON_BIN" ]] && command -v "$PYTHON_BIN" >/dev/null 2>&1; then
+  "$PYTHON_BIN" "$SCRIPT_DIR/restore_texture_names.py" "$IN" "$OUT" >/dev/null 2>&1 \
+    || echo "WARN: could not restore texture names (non-fatal)." >&2
+fi
 
 if [[ -n "$REPORT_DIR" ]]; then
-  "$PYTHON_BIN" "$SCRIPT_DIR/inspect_glb.py" "$OUT" --output "$REPORT_DIR/${STEM}_after.json" --quiet
+  "$PYTHON_BIN" "$SCRIPT_DIR/inspect_glb.py" "$OUT" --profile "$PROFILE" --output "$REPORT_DIR/${STEM}_after.json" --quiet
   echo "Reports: $REPORT_DIR/${STEM}_before.json , $REPORT_DIR/${STEM}_after.json"
 fi
 
@@ -233,7 +290,11 @@ case "$GEOMETRY" in
   meshopt) echo "NOTE: geometry uses EXT_meshopt_compression + KHR_mesh_quantization. Cocos Creator 3.8.8 FAILS to import this GLB (verified 2026-12-25); use only with a runtime verified to support both." ;;
   quantize) echo "NOTE: geometry uses KHR_mesh_quantization. Cocos Creator 3.8.8 reports it as unsupported (verified 2026-12-25); use only with a runtime verified to support it." ;;
 esac
-if [[ "$TEXTURES" != "none" ]]; then
-  echo "NOTE: textures use KHR_texture_basisu. Cocos Creator 3.8.8 does NOT decode embedded KTX2 images (verified 2026-12-25); for Cocos use a standard PNG/JPEG GLB and let the engine compress textures at build time."
+if [[ $EXT_TEX -eq 1 ]]; then
+  echo "NOTE: textures use KHR_texture_basisu. Cocos Creator 3.8.8 does NOT decode embedded KTX2 images (verified 2026-12-25); for Cocos use --textures standard and let the engine compress textures at build time."
 fi
-echo "NEXT: run ./validate_glb.sh \"$OUT\" and compare with the baseline report."
+if [[ "$PROFILE" == "cocos-3.8.8" ]]; then
+  echo "NEXT: ./validate_glb.sh \"$OUT\" --profile cocos-3.8.8"
+else
+  echo "NEXT: ./validate_glb.sh \"$OUT\" --profile none"
+fi

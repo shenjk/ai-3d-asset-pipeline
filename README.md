@@ -5,7 +5,7 @@
 两条生产路线共用同一套配置、质量标准与验收流程：
 
 - **新模型生产**：Blender 源文件 → 分析/检查 → LOD/烘焙 → 导出 GLB → 可选优化。
-- **现有 GLB 优化**：AI 生成/下载/上游交付的 `.glb`，无需 `.blend` 即可做清理、几何压缩、KTX2 贴图与近似 LOD；涉及 UV 重展、法线修复、烘焙、语义化 LOD 时再进入 Blender。
+- **现有 GLB 优化**：AI 生成/下载/上游交付的 `.glb`，无需 `.blend` 即可做清理、标准几何/贴图优化、近似 LOD；量化/Meshopt/KTX2 仅在已验证支持的运行时使用（Cocos 3.8.8 不支持）。涉及 UV 重展、法线修复、烘焙、语义化 LOD 时再进入 Blender。
 
 ## 设计原则
 
@@ -44,6 +44,8 @@ ai-3d-asset-pipeline/
 │   ├── optimize_glb.sh
 │   ├── optimize_geometry.sh
 │   ├── optimize_textures.sh
+│   ├── normalize_glb.sh
+│   ├── restore_texture_names.py
 │   ├── generate_lod.py
 │   ├── compress_ktx2.sh
 │   ├── validate_glb.sh
@@ -51,6 +53,8 @@ ai-3d-asset-pipeline/
 │   └── KTX_CLI_COMPAT.md
 ├── cocos/
 │   ├── INTEGRATION.md
+│   ├── IMPORT_SETTINGS.md
+│   ├── RUNTIME_OPTIMIZATION.md
 │   └── performance_acceptance.md
 └── reports/
     └── .gitkeep
@@ -186,31 +190,34 @@ blender -b scene.blend --python blender/glb_exporter.py -- --output //exports/sc
 
 ## 快速开始（现有 GLB 优化路线，无需 Blender）
 
-详细能力矩阵、工具限制与验收清单见 `gltf/GLB_OPTIMIZATION.md`；模式与默认参数见 `config/glb_optimization_profiles.json`。
+详细能力矩阵、工具限制与验收清单见 `gltf/GLB_OPTIMIZATION.md`；模式与默认参数见 `config/glb_optimization_profiles.json`。默认走 **`cocos-3.8.8` profile**：产出无扩展、PNG/JPEG 贴图的标准 GLB（Cocos Creator 3.8.8 实测可导入）。
 
 ```bash
-# 1. 结构与预算分析（只读，纯 Python）
-python gltf/inspect_glb.py tank.glb --output reports/tank_before.json
+# 1. 结构与兼容性分析（只读，纯 Python；--profile cocos-3.8.8 输出 compatibility）
+python gltf/inspect_glb.py tank.glb --profile cocos-3.8.8 --output reports/tank_before.json
 
 # 2. 默认快速清理：prune 未引用资源 + dedup，不新增 glTF 扩展
 ./gltf/optimize_glb.sh tank.glb tank_clean.glb
 
-# 3. 几何压缩（引入 KHR_mesh_quantization / EXT_meshopt_compression）
-./gltf/optimize_geometry.sh tank.glb tank_meshopt.glb              # 量化 + Meshopt
-./gltf/optimize_geometry.sh tank.glb tank_quant.glb --mode quantize # 仅量化
+# 3. 标准几何优化（默认 standard：顶点重排；可选 --weld / --simplify；无扩展）
+./gltf/optimize_geometry.sh tank.glb tank_std.glb
+./gltf/optimize_geometry.sh tank.glb tank_std_lod.glb --simplify 0.5 --lock-border
 
-# 4. 贴图缩放 + KTX2（需要 gltf-transform 与 KTX-Software ktx >= 4.4）
-./gltf/optimize_textures.sh tank.glb tank_ktx2.glb --max-size 1024
+# 4. 标准贴图优化（默认 standard：可选缩放；不透明 BaseColor/Emissive → JPEG，Normal/ORM 保持 PNG）
+./gltf/optimize_textures.sh tank.glb tank_std_tex.glb --max-size 1024 --jpeg-quality 88
 
-# 5. 无 Blender 近似 LOD（整文件比例简化，输出无新增扩展）
+# 5. 无 Blender 近似 LOD（整文件比例简化，输出 <stem>_lodN.glb，无新增扩展）
 python gltf/generate_lod.py tank.glb --category hero
 
-# 6. 校验（结构检查 + glTF 规范校验）
-./gltf/validate_glb.sh tank_clean.glb --report reports/tank_after.json
+# 6. 把旧的高级产物（KTX2 / 量化）转回标准 GLB
+./gltf/normalize_glb.sh tank_old_khr.glb tank_std.glb
+
+# 7. 校验（结构 + 兼容 profile + glTF 规范）
+./gltf/validate_glb.sh tank_std.glb --report reports/tank_after.json
 ```
 
-组合入口：`./gltf/optimize_glb.sh <in.glb> <out.glb> [--geometry cleanup|none|quantize|meshopt] [--textures none|mixed|etc1s|uastc] ...`。
-默认值为 `--geometry cleanup --textures none`，即仅做无损清理、产出标准兼容 GLB。需要扩展支持时才显式启用 `quantize` / `meshopt` / `mixed`。
+组合入口：`./gltf/optimize_glb.sh <in.glb> <out.glb> [--profile cocos-3.8.8|open] [--geometry cleanup|none|standard|quantize|meshopt] [--textures none|standard|mixed|etc1s|uastc] ...`。
+默认 `--profile cocos-3.8.8 --geometry cleanup --textures none`：仅无损清理、产出标准兼容 GLB。`quantize` / `meshopt` / `mixed` / `etc1s` / `uastc` 会引入扩展，在默认 profile 下被拒绝（exit 2），需加 `--allow-extensions` 或 `--profile open`。`optimize_textures.sh` 的 KTX2 模式同样需要 `--allow-extensions`。
 
 ## 使用示例（详细）
 
@@ -362,14 +369,14 @@ PY
 
 验收要点：
 
-- `RESULT: glTF spec validation passed.`（若机器上没有 `gltf-transform` / `gltf_validator`，只会显示结构检查并提示未做规范校验）。
+- `RESULT: OK (spec + profile cocos-3.8.8).`；兼容 profile 不通过（例如带 KTX2 / 量化扩展）会 `PROFILE RESULT: cocos-3.8.8 FAILED` 并以非零退出。若机器上没有 `gltf-transform` / `gltf_validator`，只会显示结构检查、profile 检查并提示未做规范校验。
 - `requiredExt` 保持为空或与清理前一致；`namedEmpty` 中应保留 `TurretPivot` 等炮塔/炮口/挂点空节点。
 - 如果未引用资源已清空，`materials/images/accessors` 数量应下降，但三角面数不变。
 - 同一输出路径再次运行会报 `output exists ... (use --force to overwrite)`，这是防误覆盖保护。
 
-### 示例 3：几何量化 / Meshopt 压缩 / 可选减面
+### 示例 3：几何优化（standard 无扩展 / 量化-Meshopt 需运行时支持）
 
-适用于需要减小顶点数据和文件体积，且目标运行时确认支持对应扩展时。
+**standard（默认，无扩展，Cocos 3.8.8 可用）**：`gltf-transform reorder --target performance`，可选 `--weld`（opt-in，可能增大体积）与 `--simplify <ratio> --max-error <fraction> --lock-border`（`--ratio` 为顶点保留比例，`--error` 默认 0.001 网格半径比例）。
 
 ```bash
 cd "E:/projects/ai-3d-asset-pipeline"
@@ -378,36 +385,58 @@ OUT="E:/models/out"
 REP="E:/models/reports"
 mkdir -p "$OUT" "$REP"
 
-# 1) 量化 + EXT_meshopt_compression（体积更小，需要运行时支持）
-./gltf/optimize_geometry.sh "$IN" "$OUT/tank_meshopt.glb"
+# 1) 仅顶点重排（默认 standard）
+./gltf/optimize_geometry.sh "$IN" "$OUT/tank_std.glb"
 
-# 2) 仅 KHR_mesh_quantization（不引入 meshopt 扩展）
+# 2) 标准减面（有损；检查轮廓与细长件）
+./gltf/optimize_geometry.sh "$IN" "$OUT/tank_std_lod.glb" --simplify 0.5 --lock-border
+
+# 3) 统一入口组合
+./gltf/optimize_glb.sh "$IN" "$OUT/tank_std_all.glb" --geometry standard --textures standard --report-dir "$REP"
+
+# 4) 校验
+./gltf/validate_glb.sh "$OUT/tank_std_all.glb" --report "$REP/tank_std_after.json"
+```
+
+**量化 / Meshopt（引入扩展；Cocos 3.8.8 不可用，需 `--allow-extensions` / `--profile open`）**：
+
+```bash
+# 1) 量化 + EXT_meshopt_compression（体积更小）
+./gltf/optimize_geometry.sh "$IN" "$OUT/tank_meshopt.glb" --mode meshopt
+
+# 2) 仅 KHR_mesh_quantization
 ./gltf/optimize_geometry.sh "$IN" "$OUT/tank_quant.glb" --mode quantize
 
-# 3) 几何 + 简化（有损；建议锁边界，先看轮廓）
+# 3) 几何 + 简化（gltfpack：-si 为三角形比例，-se 默认 0.01 网格尺寸比例）
 ./gltf/optimize_geometry.sh "$IN" "$OUT/tank_simplified.glb" \
   --mode meshopt --simplify 0.5 --max-error 0.01 --lock-border \
   --report "$REP/tank_geometry.json"
 
-# 4) 或通过统一入口：等价于 optimize_geometry + 清理/纹理组合
-./gltf/optimize_glb.sh "$IN" "$OUT/tank_meshopt2.glb" --geometry meshopt
-
-# 5) 校验 + 前后报告对比
-./gltf/validate_glb.sh "$OUT/tank_meshopt.glb" --report "$REP/tank_meshopt_after.json"
-python gltf/inspect_glb.py "$OUT/tank_meshopt.glb"
+# 4) 统一入口必须显式放行扩展
+./gltf/optimize_glb.sh "$IN" "$OUT/tank_meshopt2.glb" --geometry meshopt --allow-extensions
 ```
 
 要点：
 
-- 核心命令：`gltfpack -i IN -o OUT -kn -km -ke [-cc] [-si RATIO -se MAX_ERROR] [-slb]`。
+- 核心命令：standard = `gltf-transform [weld] [simplify --ratio --error --lock-border true] reorder --target performance`；高级 = `gltfpack -i IN -o OUT -kn -km -ke [-cc] [-si RATIO -se MAX_ERROR] [-slb]`。
 - `--mode meshopt` 引入 `KHR_mesh_quantization` + `EXT_meshopt_compression`；`--mode quantize` 只引入 `KHR_mesh_quantization`。两者都会写入 `extensionsRequired`。**Cocos Creator 3.8.8 实测**：仅 `KHR_mesh_quantization` 会告警"未支持的 GLTF 扩展"；`EXT_meshopt_compression` 导致整个 GLB 导入失败（`Start offset ... outside the bounds of the bufferRange`）。**不要将这两种产物交付给 Cocos Creator 3.8.x**；其他运行时须先实测。
 - `gltfpack` 可能把网格拆到一个新的未命名子节点下；命名节点、命名材质和 `extras` 会通过 `-kn -km -ke` 保留。检查 `inspect_glb.py` 的节点数、命名空节点和实例化候选。
-- `--simplify` 仅支持 `--geometry quantize|meshopt`，不能与 `cleanup` 同用；不要对 hero 资产盲目简化。需要“无新增扩展的简化副本”时用示例 5 的 `generate_lod.py`。
+- `--simplify` 在 `optimize_glb.sh` 中需 `--geometry standard|quantize|meshopt`，不能与 `cleanup` 同用；不要对 hero 资产盲目简化。需要“无新增扩展的简化副本”时也可用示例 5 的 `generate_lod.py`。
 - 简化前检查炮管、履带、天线等细长件是否断裂；`--lock-border` 可减少开放边界裂缝。
+- gltf-transform 会丢 `textures[].name`，脚本结束时会用 `gltf/restore_texture_names.py` 从源 GLB 回填，避免 Cocos 出现 `UnnamedTexture-N`。
 
-### 示例 4：贴图降分辨率 + KTX2（ETC1S / UASTC）
+### 示例 4：贴图优化（standard 无扩展 / KTX2 高级）
 
-适用于需要减小贴图磁盘体积、并在运行时支持 `KHR_texture_basisu` 时。先确认工具版本：
+**standard（默认，无扩展）**：可选 `resize` + 仅对 OPAQUE 材质的 BaseColor/Emissive 槽 `jpeg --quality 88`；Normal/ORM 保持 PNG；预检到任一材质 `alphaMode` 为 MASK/BLEND 时 BaseColor 保持 PNG、仅转 Emissive。
+
+```bash
+./gltf/optimize_textures.sh "$IN" "$OUT/tank_std.glb" --max-size 1024 --jpeg-quality 88
+# 等价：./gltf/optimize_glb.sh "$IN" "$OUT/tank_std.glb" --textures standard --max-size 1024
+```
+
+JPEG 只降低下载体积，不降低 GPU 显存（2048² RGBA8 解码约 16 MiB）。
+
+**KTX2（`KHR_texture_basisu`；Cocos 3.8.8 不可用，必须加 `--allow-extensions`）**。先确认工具版本：
 
 ```bash
 gltf-transform --version    # 需要能正常执行的 @gltf-transform/cli（实测 4.5.1）
@@ -421,27 +450,27 @@ OUT="E:/models/out"
 REP="E:/models/reports"
 mkdir -p "$OUT" "$REP"
 
-# 1) 默认 mixed + 最长边 1024（normal/ORM 槽 → UASTC，其余 → ETC1S）
-./gltf/optimize_textures.sh "$IN" "$OUT/tank_ktx2.glb" --max-size 1024
+# 1) mixed + 最长边 1024（normal/ORM 槽 → UASTC，其余 → ETC1S）
+./gltf/optimize_textures.sh "$IN" "$OUT/tank_ktx2.glb" --max-size 1024 --mode mixed --allow-extensions
 
 # 2) 单编码器：全部 UASTC（质量优先）或全部 ETC1S（体积优先）
-./gltf/optimize_textures.sh "$IN" "$OUT/tank_all_uastc.glb" --mode uastc
-./gltf/optimize_textures.sh "$IN" "$OUT/tank_all_etc1s.glb" --mode etc1s --max-size 2048
+./gltf/optimize_textures.sh "$IN" "$OUT/tank_all_uastc.glb" --mode uastc --allow-extensions
+./gltf/optimize_textures.sh "$IN" "$OUT/tank_all_etc1s.glb" --mode etc1s --max-size 2048 --allow-extensions
 
 # 3) 只处理部分贴图：按名称/URI 用 --pattern；单编码模式下还可按槽位 --slots
 ./gltf/optimize_textures.sh "$IN" "$OUT/tank_color_ktx2.glb" \
-  --mode etc1s --pattern '*color*' --slots baseColorTexture
+  --mode etc1s --pattern '*color*' --slots baseColorTexture --allow-extensions
 
-# 4) 统一入口等价写法
+# 4) 统一入口（扩展模式显式加 --allow-extensions）
 ./gltf/optimize_glb.sh "$IN" "$OUT/tank_ktx2_2.glb" \
-  --textures mixed --max-size 1024 --quality 255 --clevel 5 --uastc-level 3 --zstd 18
+  --textures mixed --max-size 1024 --quality 255 --clevel 5 --uastc-level 3 --zstd 18 --allow-extensions
 
-# 5) 校验与结构检查（看图像格式、维度、槽位与扩展）
-./gltf/validate_glb.sh "$OUT/tank_ktx2.glb" --report "$REP/tank_ktx2_after.json"
+# 5) 校验与结构检查（KTX2 产物在 cocos-3.8.8 profile 下 FAILED 是预期结果，故用 --profile none 只看规范）
+./gltf/validate_glb.sh "$OUT/tank_ktx2.glb" --profile none --report "$REP/tank_ktx2_after.json"
 python gltf/inspect_glb.py "$OUT/tank_ktx2.glb" --json | python -c "import sys,json; d=json.load(sys.stdin); print(d['extensions']); print([(i['name'], i['width'], i['height'], i['format'], i['slots']) for i in d['textures']['images']])"
 ```
 
-脚本内部顺序：
+脚本内部顺序（未带 `--allow-extensions` 时 exit 2 并说明原因）：
 
 1. `gltf-transform resize --width N --height N`（仅缩放 PNG/JPEG，已有 KTX2 会跳过；`--max-size 0` 不缩放）
 2. `gltf-transform uastc --level 3 --zstd 18 --slots "{normalTexture,occlusionTexture,metallicRoughnessTexture}"`
@@ -449,11 +478,12 @@ python gltf/inspect_glb.py "$OUT/tank_ktx2.glb" --json | python -c "import sys,j
 
 要点与限制：
 
-- 输出会声明 `KHR_texture_basisu`；**运行时必须支持 KTX2/Basis 转码**，否则改用标准兼容 GLB。**Cocos Creator 3.8.8 实测不支持 `KHR_texture_basisu`**：内嵌 KTX2 图片导入报 `Unknown image type`、`imported=false`，材质贴图变成 `UnnamedTexture-*` 占位；独立 `.ktx2` 仅导入为通用 `cc.Asset`。Cocos 目标请保留 PNG/JPEG 标准 GLB，由 Cocos 构建面板做纹理压缩。
+- 输出会声明 `KHR_texture_basisu`；**运行时必须支持 KTX2/Basis 转码**，否则改用标准兼容 GLB。**Cocos Creator 3.8.8 实测不支持 `KHR_texture_basisu`**：内嵌 KTX2 图片导入报 `Unknown image type`、`imported=false`，材质贴图变成 `UnnamedTexture-*` 占位；独立 `.ktx2` 仅导入为通用 `cc.Asset`。Cocos 目标请用 `--mode standard`，由 Cocos 构建面板做纹理压缩。
 - `mixed` 模式的第二遍 `etc1s` 依赖 gltf-transform 自动跳过已是 KTX2 的贴图；不要在 `mixed` 下再手动传 `--slots` 限制第二遍。
 - `--pattern` 按贴图名/URI 的 glob 匹配；`--slots` 仅在 `etc1s` / `uastc` 单编码模式下生效。
-- KTX2 不会自动降低 GPU 显存；显存取决于 Cocos 运行时最终转码到的 GPU 压缩格式，仍需真机测量。
+- KTX2 不会自动降低 GPU 显存；显存取决于运行时最终转码到的 GPU 压缩格式，仍需真机测量。
 - 保存原始 GLB；对有透明通道、法线细节或小尺寸文字的贴图，先对比压缩前后画质再决定是否降分辨率。
+- 误产出的 KTX2 / 量化 GLB 用 `./gltf/normalize_glb.sh old_ktx2.glb fixed_std.glb` 转回标准 GLB（KTX2→PNG、量化→float32；`EXT_meshopt_compression` 无法反解会报错）。
 
 ### 示例 5：无 Blender 近似 LOD
 
@@ -477,17 +507,18 @@ python gltf/generate_lod.py "$IN" --ratios 0.5,0.25,0.1 \
 python gltf/generate_lod.py "$IN" --category building --output-dir "$OUT" --meshopt --force
 
 # 4) 校验每个 LOD 文件
-for f in "$OUT"/tank_LOD*.glb; do
+for f in "$OUT"/tank_lod*.glb; do
   ./gltf/validate_glb.sh "$f" --report "$REP/$(basename "$f" .glb)_after.json"
 done
 ```
 
 输出与报告：
 
-- 生成 `<stem>_LOD1.glb`、`_LOD2.glb`……；默认报告为 `reports/<stem>_glb_lod_report.json`。
+- 生成 `<stem>_lod1.glb`、`_lod2.glb`……（小写）；默认报告为 `reports/<stem>_glb_lod_report.json`。
 - 报告中包含每个 LOD 的三角面数/比例、顶点数/比例、文件大小/比例、Draw Call 估算和 `extensionsRequired`，以及 `warning` 字段说明局限。
 - 默认参数：`-noq -kn -km -ke`，`--max-error 0.01`，可选 `--lock-border`（等价 `-slb`）、`--quantize`、`--meshopt`。
 - 局限：整文件统一比例、不保留自定义 LOD 切换配置、不按资产语义区分细节；hero 资产或需要 `Tank_LOD1` 对象级 LOD 时，使用 Blender 路线的 `blender/lod_generator.py`。
+- `config/lod_profiles.json` 里的 `cocos_3_8_8` / `cocos_budget` 是元数据块，不能作为 `--category`（会报错并列出可用比例类别）。
 
 ### 示例 6：深度优化（GLB → Blender → 检查/修复 → 重新导出）
 
@@ -538,8 +569,11 @@ python gltf/inspect_glb.py "$WORK/tank_from_blender.glb" --output "$REP/tank_rou
 | `ERROR: gltfpack not found` | 未安装或只有不完整构建 | 下载 meshoptimizer release 的原生 `gltfpack` 并加入 PATH |
 | `output exists ... (use --force ...)` | 输出文件已存在 | 换输出名，或确认后加 `--force` |
 | `input and output are the same file` | 试图原地覆盖源 GLB | 输出到新路径；脚本一律拒绝原地修改 |
-| `ERROR: --simplify requires --geometry quantize or meshopt` | 简化只能走 gltfpack 路径 | 改用 `--geometry meshopt/quantize`，或用 `generate_lod.py` 生成近似 LOD |
+| `ERROR: --simplify requires --geometry standard (extension-free) or quantize/meshopt` | 简化需显式选择几何模式 | 改用 `--geometry standard / quantize / meshopt`，或用 `generate_lod.py` 生成近似 LOD |
+| `ERROR: profile cocos-3.8.8 forbids extension-adding outputs ...` | 默认 profile 拒绝引入扩展的模式（quantize/meshopt/KTX2） | 用 standard 模式；或确认运行时支持后加 `--allow-extensions`（或 `--profile open`） |
 | `RESULT: glTF spec validation reported errors` | GLB 本身或优化产物不符合 glTF 2.0 | 查看校验详情，回到上一步产物或更保守的参数后重试 |
+| `PROFILE RESULT: cocos-3.8.8 FAILED` / `RESULT: profile check (cocos-3.8.8) FAILED` | GLB 含不兼容扩展（KTX2/meshopt/量化）或非 PNG/JPEG 图片 | 用 `normalize_glb.sh` 转回标准 GLB，或改用 standard 产物 |
+| `ERROR: EXT_meshopt_compression cannot be undone by gltf-transform` | normalize 无法反解 meshopt | 从 `.blend` 源或 meshopt 之前的原始 GLB 重新导出 |
 | `WARN: no glTF spec validator found` | 机器上既无 `gltf-transform` 也无 `gltf_validator` | 安装其一；此时仅完成了结构检查 |
 | Windows PowerShell 无法执行 `./gltf/*.sh` | `.sh` 需要 bash | 改用 Git Bash / WSL；Blender 与 Python 命令可在任意 shell 执行 |
 | 脚本报 `Permission denied` | 可执行位丢失（Windows 检出常见） | 用 `bash gltf/optimize_glb.sh ...` 调用，或 `chmod +x gltf/*.sh` |
@@ -590,6 +624,6 @@ blender -b scene.blend --python blender/mesh_analyzer.py -- --help
 - 烘焙脚本需要源高模和目标低模处于同一场景，低模有有效 UV；复杂资产建议配置 Cage 或手动调整 `cage_extrusion`。
 - glTF Transform / `gltfpack` / KTX-Software 的参数随版本可能变化。先执行各自 `--help`，再在副本上运行。KTX-Software 5.0 已移除 `toktx`，`gltf/compress_ktx2.sh` 会自动改用 `ktx create` 或回退 `toktx`，参数差异见 `gltf/KTX_CLI_COMPAT.md`。
 - KTX2/Basis 文件不代表 GPU 显存必然降低；运行时必须转码到设备支持的 GPU 压缩格式。
-- Cocos Creator 对 `EXT_meshopt_compression`、`KHR_texture_basisu`、`KHR_mesh_quantization` 的导入和运行时支持须按实际版本验证。**Cocos Creator 3.8.8 实测**：这三种扩展均不支持（KTX2 内嵌图报 `Unknown image type`；meshopt GLB 整体导入失败；quantization 告警不支持），仅无扩展的标准 GLB 可正常导入。对 Cocos 3.8.x 默认只用 `cleanup` 标准兼容 GLB，贴图压缩交给 Cocos 构建面板；详见 `gltf/GLB_OPTIMIZATION.md` §2.5 与 `cocos/INTEGRATION.md`。
+- Cocos Creator 对 `EXT_meshopt_compression`、`KHR_texture_basisu`、`KHR_mesh_quantization` 的导入和运行时支持须按实际版本验证。**Cocos Creator 3.8.8 实测**：这三种扩展均不支持（KTX2 内嵌图报 `Unknown image type`；meshopt GLB 整体导入失败；quantization 告警不支持），仅无扩展的标准 GLB 可正常导入。对 Cocos 3.8.x 脚本默认走 `cocos-3.8.8` profile（`cleanup` / `standard` 几何 / `standard` 贴图），扩展模式需显式 `--allow-extensions`；贴图压缩交给 Cocos 构建面板；导入器开关与运行时优化见 `cocos/IMPORT_SETTINGS.md`、`cocos/RUNTIME_OPTIMIZATION.md`，实测与 profile 规则见 `gltf/GLB_OPTIMIZATION.md` §2.5。
 - 体积变小不等于性能提升：合并 Mesh 可能破坏视锥剔除与实例化，需以 Cocos 真机实测为准。
-- `config/glb_optimization_profiles.json`、`config/quality_profiles.json`、`config/texture_profiles.json` 是参数参考/预算说明；目前仅 `config/lod_profiles.json` 被 `generate_lod.py` 直接读取，其余参数通过命令行显式传入。
+- `config/glb_optimization_profiles.json`、`config/quality_profiles.json`、`config/texture_profiles.json` 是参数参考/预算说明；目前仅 `config/lod_profiles.json` 被 `generate_lod.py` 直接读取，其余参数通过命令行显式传入。`cocos_budget` 数字为起点参考、非真机实测值，需按 `cocos/performance_acceptance.md` 校准。

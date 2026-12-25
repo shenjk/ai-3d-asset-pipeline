@@ -28,6 +28,8 @@
 - 对 Cocos Creator 3.8.x 目标，**只交付无扩展的标准 GLB（PNG/JPEG）**；`KHR_texture_basisu`、`EXT_meshopt_compression`、`KHR_mesh_quantization` 均不可用于当前引擎版本。
 - 贴图压缩交给 Cocos 构建面板（按微信小游戏 / PC 目标生成 ASTC/ETC2 等）；不要用 KTX2 替换 GLB 内嵌贴图。
 - 扩展版 GLB 仅用于已验证支持这些扩展的其他运行时；升级 Cocos 版本后需重新按本表复测。
+- 工具对应：`optimize_glb.sh` / `optimize_geometry.sh` / `optimize_textures.sh` 默认 `cocos-3.8.8` profile（无扩展、PNG/JPEG）；扩展模式必须显式 `--allow-extensions`（或 `--profile open`）；误用扩展产出的 GLB 用 `gltf/normalize_glb.sh` 转回（KTX2→PNG、量化→float32；`EXT_meshopt_compression` 无法反解，会报错拒绝）；导入前用 `gltf/validate_glb.sh <glb> --profile cocos-3.8.8` 卡关。
+- 导入器开关与常见问题见 `cocos/IMPORT_SETTINGS.md`；运行时优化见 `cocos/RUNTIME_OPTIMIZATION.md`。
 
 ## 场景组织
 

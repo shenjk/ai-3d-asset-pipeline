@@ -1,6 +1,6 @@
 ---
 name: ai-3d-asset-pipeline
-description: Blender 到 GLB 的写实 3D 资产分析、材质/UV 检查、LOD 生成、贴图烘焙和导出流程，以及现有 GLB 的免 Blender 优化（清理、几何压缩、KTX2 贴图、近似 LOD、校验）。面向 Cocos Creator 3.8.4+、微信小游戏与 PC 的写实中型战场场景。
+description: Blender 到 GLB 的写实 3D 资产分析、材质/UV 检查、LOD 生成、贴图烘焙和导出流程，以及现有 GLB 的免 Blender 优化（清理、标准几何/贴图优化、量化/Meshopt、KTX2、近似 LOD、normalize、校验）。默认 cocos-3.8.8 兼容 profile（无扩展、PNG/JPEG）；面向 Cocos Creator 3.8.4+、微信小游戏与 PC 的写实中型战场场景。
 ---
 
 # AI 3D Asset Pipeline Skill
@@ -63,23 +63,24 @@ description: Blender 到 GLB 的写实 3D 资产分析、材质/UV 检查、LOD 
 
 当输入是已有 `.glb`（AI 生成、下载或上游交付）且没有 `.blend` 时，走 `gltf/` 下的免 Blender 工具；完整说明见 `gltf/GLB_OPTIMIZATION.md`，模式参数见 `config/glb_optimization_profiles.json`。
 
-**Cocos Creator 3.8.8 实测（2026-12-25）**：导入器不支持 `KHR_texture_basisu`（内嵌 KTX2 报 `Unknown image type`，贴图变占位）、`EXT_meshopt_compression`（整个 GLB 导入失败）与 `KHR_mesh_quantization`（告警不支持）；独立 `.ktx2` 仅导入为通用 `cc.Asset`。**Cocos 目标只交付默认清理的无扩展标准 GLB（PNG/JPEG）**；贴图压缩交给 Cocos 构建面板，除非目标引擎版本明确验证支持扩展。
+**Cocos Creator 3.8.8 实测（2026-12-25）**：导入器不支持 `KHR_texture_basisu`（内嵌 KTX2 报 `Unknown image type`，贴图变占位）、`EXT_meshopt_compression`（整个 GLB 导入失败）与 `KHR_mesh_quantization`（告警不支持）；独立 `.ktx2` 仅导入为通用 `cc.Asset`。**脚本默认走 `cocos-3.8.8` profile：产出无扩展、PNG/JPEG 贴图的标准 GLB**；需要扩展的模式必须显式 `--allow-extensions`（或 `--profile open`），且仅限已验证支持该扩展的运行时。贴图压缩交给 Cocos 构建面板。
 
-1. **先分析**：`python gltf/inspect_glb.py tank.glb --output reports/tank_before.json`（只读：Draw Call 估算、三角面、贴图与显存估算、命名空节点、实例化候选、扩展）。
-2. **模式 A 快速清理（默认）**：`./gltf/optimize_glb.sh tank.glb tank_clean.glb`。执行 `prune --keep-leaves true --keep-solid-textures true` + `dedup`，不新增扩展，保留命名空节点（炮塔/炮口枢轴）。这是 Cocos Creator 3.8.8 实测唯一可导入的优化产物。
-3. **模式 A+ 几何压缩（仅限已验证支持扩展的运行时；Cocos 3.8.8 不可用）**：`./gltf/optimize_geometry.sh tank.glb tank_meshopt.glb`（量化 + `EXT_meshopt_compression`）或 `--mode quantize`（仅 `KHR_mesh_quantization`）；可选 `--simplify <ratio>`，减面前后必须检查轮廓与细长件。
-4. **模式 B 纹理优化（仅限已验证支持 KTX2 的运行时；Cocos 3.8.8 不可用）**：`./gltf/optimize_textures.sh tank.glb tank_ktx2.glb --max-size 1024`（默认 mixed：normal/ORM 槽 UASTC，其余 ETC1S）。需要 `gltf-transform` 与 KTX-Software `ktx` ≥ 4.4；运行时必须支持 `KHR_texture_basisu` 转码。
-5. **无 Blender 近似 LOD**：`python gltf/generate_lod.py tank.glb --category hero`。整文件统一比例简化，不建对象级 LOD 组；hero 资产仍用 `blender/lod_generator.py`。
-6. **模式 C 深度优化（需 Blender）**：只有 UV 重展、法线修复/重算、高低模烘焙、PBR 材质重建、语义化对象级 LOD 才导入 Blender：`bpy.ops.import_scene.gltf(filepath=...)`，保留原始 GLB，并对比往返前后的节点名、层级、材质槽与 UV。
-7. **模式 D Cocos 评估**：用 `inspect_glb.py` 报告结合 `cocos/performance_acceptance.md` 在 Cocos Creator 3.8.4+ 与真机验收；不设通用预算阈值，不默认合并 Mesh/压平层级。
-8. **收尾**：`./gltf/validate_glb.sh <out.glb>` 通过；不覆盖原始 GLB；`--geometry cleanup` 之外的模式都会引入扩展，未在目标 Cocos 版本验证前不要作为默认产物。
+1. **先分析**：`python gltf/inspect_glb.py tank.glb --profile cocos-3.8.8 --output reports/tank_before.json`（只读：Draw Call 估算、三角面、贴图与显存估算、命名空节点、实例化候选、扩展、`compatibility{profile, ok, issues}`）。
+2. **模式 A 快速清理（默认）**：`./gltf/optimize_glb.sh tank.glb tank_clean.glb`。执行 `prune --keep-leaves true --keep-solid-textures true` + `dedup`，无扩展，保留命名空节点（炮塔/炮口枢轴）；贴图名由 `restore_texture_names.py` 回填。
+3. **标准几何/贴图（默认，无扩展，Cocos 3.8.8 可用）**：`./gltf/optimize_geometry.sh tank.glb tank_std.glb`（默认 `standard`：`reorder --target performance`，可选 `--weld`（opt-in，可能变大）与 `--simplify <ratio> --max-error <fraction> --lock-border`，`--ratio` 为顶点比例、`--error` 默认 0.001 网格半径比例）；`./gltf/optimize_textures.sh tank.glb tank_std_tex.glb [--max-size N] [--jpeg-quality 88]`（默认 `standard`：仅 OPAQUE 材质 BaseColor/Emissive 转 JPEG，Normal/ORM 保持 PNG；`alphaMode` 为 MASK/BLEND 时 BaseColor 保持 PNG）。或 `./gltf/optimize_glb.sh ... --geometry standard --textures standard`。
+4. **高级模式（仅限已验证支持扩展的运行时；Cocos 3.8.8 不可用，需 `--allow-extensions`）**：`optimize_geometry.sh ... --mode meshopt|quantize`（`KHR_mesh_quantization` / `EXT_meshopt_compression`）；`optimize_textures.sh ... --mode mixed|etc1s|uastc --allow-extensions`（`KHR_texture_basisu`，需 KTX-Software `ktx` ≥ 4.4）；`optimize_glb.sh ... --geometry meshopt|quantize --textures mixed|etc1s|uastc --allow-extensions`。默认 profile 下这些组合直接 exit 2。
+5. **normalize（高级产物 → 标准 GLB）**：`./gltf/normalize_glb.sh old_adv.glb fixed_std.glb`。`ktxdecompress` → `dequantize` → `prune` → `dedup` → 自动 `validate_glb.sh --profile cocos-3.8.8`；检测到 `EXT_meshopt_compression` 直接报错（无法反解，回源重导）。
+6. **无 Blender 近似 LOD**：`python gltf/generate_lod.py tank.glb --category hero`。默认 `-noq`（无扩展），输出 `<stem>_lodN.glb`（小写）；整文件统一比例简化，不建对象级 LOD 组；hero 资产仍用 `blender/lod_generator.py`。
+7. **模式 C 深度优化（需 Blender）**：只有 UV 重展、法线修复/重算、高低模烘焙、PBR 材质重建、语义化对象级 LOD（或反解 meshopt）才导入 Blender：`bpy.ops.import_scene.gltf(filepath=...)`，保留原始 GLB，并对比往返前后的节点名、层级、材质槽与 UV。
+8. **模式 D Cocos 评估**：用 `inspect_glb.py` 报告结合 `cocos/IMPORT_SETTINGS.md`（导入器选项）、`cocos/RUNTIME_OPTIMIZATION.md`（运行时优化）与 `cocos/performance_acceptance.md` 在 Cocos Creator 3.8.4+ 与真机验收；`config` 中的 `cocos_budget` 只是起点参考，不默认合并 Mesh/压平层级。
+9. **收尾**：`./gltf/validate_glb.sh <out.glb> --profile cocos-3.8.8` 通过（`RESULT: OK (spec + profile cocos-3.8.8)`）；不覆盖原始 GLB；未在目标 Cocos 版本验证前不要用 `--allow-extensions` 交付扩展 GLB。
 
 ## 禁止事项
 
 - 不得默认对所有资产执行高比例 Decimate。
 - 不得未经确认合并所有 Mesh。
 - 不得将所有贴图统一压缩为低质量 ETC1S。
-- 不得假设 Cocos 支持任意 glTF 扩展；不得把带 `KHR_texture_basisu`、`EXT_meshopt_compression`、`KHR_mesh_quantization` 的 GLB 交付给 Cocos Creator 3.8.x（已实测不支持）。
+- 不得假设 Cocos 支持任意 glTF 扩展；不得把带 `KHR_texture_basisu`、`EXT_meshopt_compression`、`KHR_mesh_quantization` 的 GLB 交付给 Cocos Creator 3.8.x（已实测不支持）；不得在未实测支持时用 `--allow-extensions` / `--profile open` 产出并交付扩展 GLB。
 - 不得覆盖唯一源 `.blend`、源贴图或源 GLB。
 - 不得仅凭文件体积变小就宣称性能优化成功。
 
