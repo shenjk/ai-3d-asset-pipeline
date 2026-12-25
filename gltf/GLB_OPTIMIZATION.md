@@ -24,6 +24,7 @@
 |---|---|---|---|---|
 | 结构与预算分析（三角面、Draw Call 估算、贴图/显存估算、实例化候选、profile 兼容性） | ✅ | Python 3.8+（仅标准库） | `gltf/inspect_glb.py [--profile cocos-3.8.8]` | 报告 `compatibility{profile, ok, issues}` |
 | 清理未引用资源、去重、贴图名回填 | ✅ | `gltf-transform` + Python | `gltf/optimize_glb.sh`（默认） / `gltf/restore_texture_names.py` | 不新增扩展的"安全清理"；gltf-transform 会丢 `textures[].name`，脚本结束时按 `images[].name`/字节哈希从源 GLB 回填，避免 Cocos 出现 `UnnamedTexture-N` |
+| 按资产等级组合清理、几何和贴图优化 | ✅ | `gltf-transform` + Python | `gltf/optimize_glb.sh --tier hero\|mid-prop\|clutter` | 有损一次处理预设；数值来自 `optimization_tiers`，无扩展并自动校验 Cocos profile |
 | 几何标准优化（顶点重排 / 可选焊接 / 可选减面） | ✅ | `gltf-transform` | `gltf/optimize_geometry.sh`（默认 `standard`） | 不新增扩展；**Cocos 3.8.8 可用** |
 | 顶点量化 / Meshopt 压缩 | ✅ | `gltfpack`（原生构建） | `gltf/optimize_geometry.sh --mode quantize\|meshopt` | 引入 `KHR_mesh_quantization`（`-cc` 再加 `EXT_meshopt_compression`）；**Cocos 3.8.8 不支持** |
 | 贴图标准优化（缩放 / 不透明 BaseColor·Emissive → JPEG） | ✅ | `gltf-transform` | `gltf/optimize_textures.sh`（默认 `standard`） | 无扩展、PNG/JPEG；**Cocos 3.8.8 可用** |
@@ -37,7 +38,7 @@
 
 ## 2. 模式与命令
 
-配置文件：`config/glb_optimization_profiles.json`（`profiles`、`cocos_3_8_8`、`cocos_budget`、`modes`、工具要求、警告）。
+配置文件：`config/glb_optimization_profiles.json`（`optimization_tiers` 是一次性优化档位；`profiles`、`cocos_3_8_8`、`cocos_budget`、`modes`、工具要求和警告记录其余规则）。多级 LOD 参数仍单独放在 `config/lod_profiles.json`。
 
 ### 模式 A：快速安全清理（默认无新扩展）
 
@@ -51,6 +52,22 @@
 - `--keep-leaves true`：保留命名空节点（炮塔/炮口/挂点枢轴）。默认 prune 会删掉空的命名节点，必须显式保留。
 - `--keep-solid-textures true`：避免把纯色贴图改写成材质 factor。
 - 不新增扩展、不改变几何与贴图，风险最低。
+
+### 模式 A1：按资产等级一键优化（有损，Cocos 标准 GLB）
+
+```bash
+# Hero 资产：顶点简化目标 0.85，贴图边长上限 2048
+./gltf/optimize_glb.sh tank.glb tank_hero.glb --tier hero --report-dir reports
+
+# 先预览 mid-prop 档会执行的步骤，不创建产物
+./gltf/optimize_glb.sh cover.glb cover_mid.glb --tier mid-prop --dry-run
+
+# Clutter 档并覆盖本次参数
+./gltf/optimize_glb.sh debris.glb debris_small.glb --tier clutter \
+  --simplify 0.5 --max-size 384 --lock-border
+```
+
+`hero` / `mid-prop` / `clutter` 的默认简化目标分别为 `0.85` / `0.65` / `0.45`，贴图边长上限分别为 `2048` / `1024` / `512`。处理顺序为 cleanup（prune + dedup）→ weld → standard 几何 simplify + reorder → standard 贴图处理 → Cocos 3.8.8 校验。standard 贴图策略会保留 Normal / ORM PNG，并按 alpha 安全规则处理 BaseColor。可用 `--simplify`、`--max-size`、`--max-error`、`--lock-border`、`--jpeg-quality` 覆盖本次参数；`--textures none` 可跳过贴图步骤。tier 是有损的一次处理预设，不会生成多级 LOD，也不产生 KTX2、Meshopt 或量化扩展。`--profile open`、`--allow-extensions` 和扩展型几何/贴图模式不能与 tier 组合。加 `--report-dir` 时 before / after 报告都使用 `cocos-3.8.8` profile。
 
 ### 模式 A2：标准几何优化（默认 `standard`，无扩展）
 

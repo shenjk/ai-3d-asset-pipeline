@@ -6,6 +6,8 @@ set -euo pipefail
 # NO glTF extensions:
 #
 #   default (profile cocos-3.8.8)  prune unused resources + dedup
+#   --tier hero|mid-prop|clutter cleanup + weld + standard simplify/reorder +
+#                                  standard texture resize/JPEG policy
 #   --geometry standard            gltf-transform reorder (optional --weld /
 #                                  --simplify); extension-free
 #   --geometry quantize|meshopt    gltfpack; adds KHR_mesh_quantization
@@ -28,6 +30,8 @@ set -euo pipefail
 #                                 check; open implies --allow-extensions)
 #   --geometry cleanup|none|standard|quantize|meshopt   default: cleanup
 #   --textures none|standard|mixed|etc1s|uastc          default: none
+#   --tier hero|mid-prop|clutter  one-pass Cocos-safe preset; lossy
+#   --dry-run                     print the resolved plan without writing files
 #   --weld                        geometry standard: weld identical vertices
 #   --simplify <ratio>            Lossy simplification (standard or quantize/meshopt)
 #   --max-error <fraction>        Simplification error limit
@@ -56,6 +60,8 @@ pivots are kept; output imports in Cocos Creator 3.8.8.
   --profile cocos-3.8.8|open            default cocos-3.8.8 (open = allow extensions)
   --geometry cleanup|none|standard|quantize|meshopt   default cleanup
   --textures none|standard|mixed|etc1s|uastc          default none
+  --tier hero|mid-prop|clutter          lossy preset: hero .85/2048, mid .65/1024, clutter .45/512
+  --dry-run                             print the resolved steps without writing files
   --weld                  geometry standard: weld identical vertices
   --simplify <ratio>      lossy simplification (needs --geometry standard|quantize|meshopt)
   --max-error <fraction>  simplification error limit
@@ -70,6 +76,9 @@ pivots are kept; output imports in Cocos Creator 3.8.8.
 
 Examples:
   ./optimize_glb.sh tank.glb tank_clean.glb
+  ./optimize_glb.sh tank.glb tank_hero.glb --tier hero --report-dir reports
+  ./optimize_glb.sh cover.glb cover_mid.glb --tier mid-prop --simplify 0.8
+  ./optimize_glb.sh debris.glb debris_small.glb --tier clutter --dry-run
   ./optimize_glb.sh tank.glb tank_std.glb --geometry standard --textures standard
   ./optimize_glb.sh tank.glb tank_std.glb --geometry standard --simplify 0.5 --lock-border
   ./optimize_glb.sh tank.glb tank_ktx2.glb --textures mixed --max-size 1024 --allow-extensions
@@ -88,6 +97,11 @@ shift 2
 PROFILE="cocos-3.8.8"
 GEOMETRY="cleanup"
 TEXTURES="none"
+TIER=""
+DRY_RUN=0
+GEOMETRY_EXPLICIT=0
+TEXTURES_EXPLICIT=0
+MAX_SIZE_EXPLICIT=0
 WELD=0
 SIMPLIFY=""
 MAX_ERROR=""
@@ -105,13 +119,15 @@ FORCE=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --profile) PROFILE="${2:?--profile requires a value}"; shift 2 ;;
-    --geometry) GEOMETRY="${2:?--geometry requires a value}"; shift 2 ;;
-    --textures) TEXTURES="${2:?--textures requires a value}"; shift 2 ;;
+    --geometry) GEOMETRY="${2:?--geometry requires a value}"; GEOMETRY_EXPLICIT=1; shift 2 ;;
+    --textures) TEXTURES="${2:?--textures requires a value}"; TEXTURES_EXPLICIT=1; shift 2 ;;
+    --tier) TIER="${2:?--tier requires a value}"; shift 2 ;;
+    --dry-run) DRY_RUN=1; shift ;;
     --weld) WELD=1; shift ;;
     --simplify) SIMPLIFY="${2:?--simplify requires a value}"; shift 2 ;;
     --max-error) MAX_ERROR="${2:?--max-error requires a value}"; shift 2 ;;
     --lock-border) LOCK_BORDER=1; shift ;;
-    --max-size) MAX_SIZE="${2:?--max-size requires a value}"; shift 2 ;;
+    --max-size) MAX_SIZE="${2:?--max-size requires a value}"; MAX_SIZE_EXPLICIT=1; shift 2 ;;
     --jpeg-quality) JPEG_QUALITY="${2:?--jpeg-quality requires a value}"; shift 2 ;;
     --quality) QUALITY="${2:?--quality requires a value}"; shift 2 ;;
     --clevel) CLEVEL="${2:?--clevel requires a value}"; shift 2 ;;
@@ -134,6 +150,59 @@ case "$GEOMETRY" in cleanup|none|standard|quantize|meshopt) ;; *)
   echo "ERROR: --geometry must be cleanup, none, standard, quantize or meshopt" >&2; exit 2 ;; esac
 case "$TEXTURES" in none|standard|mixed|etc1s|uastc) ;; *)
   echo "ERROR: --textures must be none, standard, mixed, etc1s or uastc" >&2; exit 2 ;; esac
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PYTHON_BIN="${PYTHON:-}"
+if [[ -z "$PYTHON_BIN" ]]; then
+  if command -v python3 >/dev/null 2>&1; then PYTHON_BIN="python3"; else PYTHON_BIN="python"; fi
+fi
+
+if [[ -n "$TIER" ]]; then
+  case "$TIER" in hero|mid-prop|clutter) ;; *)
+    echo "ERROR: --tier must be hero, mid-prop or clutter" >&2; exit 2 ;; esac
+  if [[ "$PROFILE" != "cocos-3.8.8" || "$ALLOW_EXTENSIONS" == "1" ]]; then
+    echo "ERROR: --tier always uses the cocos-3.8.8 extension-free profile." >&2
+    echo "       Omit --profile open and --allow-extensions for tiered optimization." >&2
+    exit 2
+  fi
+  if [[ $GEOMETRY_EXPLICIT -eq 1 && "$GEOMETRY" != "standard" ]]; then
+    echo "ERROR: --tier cannot be combined with --geometry $GEOMETRY; tier mode uses standard geometry." >&2
+    exit 2
+  fi
+  case "$TEXTURES" in
+    standard|none) ;;
+    *) echo "ERROR: --tier cannot be combined with KTX2 texture mode '$TEXTURES'." >&2; exit 2 ;;
+  esac
+  command -v "$PYTHON_BIN" >/dev/null 2>&1 || {
+    echo "ERROR: Python 3 is required to read optimization tier presets." >&2
+    exit 1
+  }
+  TIER_DATA="$("$PYTHON_BIN" - "$SCRIPT_DIR/../config/glb_optimization_profiles.json" "$TIER" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as stream:
+    profile = json.load(stream)
+tier = profile.get("optimization_tiers", {}).get(sys.argv[2])
+if not isinstance(tier, dict):
+    raise SystemExit("tier preset is missing")
+ratio = float(tier["simplify_ratio"])
+max_size = int(tier["max_size"])
+if not (0.0 < ratio < 1.0) or max_size < 1:
+    raise SystemExit("tier preset has invalid values")
+print("%s|%d" % (ratio, max_size))
+PY
+)" || {
+    echo "ERROR: cannot load tier '$TIER' from config/glb_optimization_profiles.json." >&2
+    exit 2
+  }
+  IFS='|' read -r TIER_SIMPLIFY TIER_MAX_SIZE <<< "$TIER_DATA"
+  GEOMETRY="standard"
+  if [[ $TEXTURES_EXPLICIT -eq 0 ]]; then TEXTURES="standard"; fi
+  WELD=1
+  if [[ -z "$SIMPLIFY" ]]; then SIMPLIFY="$TIER_SIMPLIFY"; fi
+  if [[ $MAX_SIZE_EXPLICIT -eq 0 ]]; then MAX_SIZE="$TIER_MAX_SIZE"; fi
+fi
 
 EXT_GEOM=0
 [[ "$GEOMETRY" == "quantize" || "$GEOMETRY" == "meshopt" ]] && EXT_GEOM=1
@@ -163,20 +232,39 @@ if [[ "$GEOMETRY" == "none" && "$TEXTURES" == "none" && -z "$SIMPLIFY" ]]; then
   exit 2
 fi
 
+if [[ "$TEXTURES" != "none" ]]; then
+  case "$MAX_SIZE" in ''|*[!0-9]*) echo "ERROR: --max-size must be a non-negative integer" >&2; exit 2 ;; esac
+  case "$JPEG_QUALITY" in ''|*[!0-9]*) echo "ERROR: --jpeg-quality must be an integer 1-100" >&2; exit 2 ;; esac
+  if (( JPEG_QUALITY < 1 || JPEG_QUALITY > 100 )); then
+    echo "ERROR: --jpeg-quality must be 1-100" >&2
+    exit 2
+  fi
+fi
+
 [[ -f "$IN" ]] || { echo "ERROR: input not found: $IN" >&2; exit 1; }
 if [[ "$IN" -ef "$OUT" ]]; then
   echo "ERROR: input and output are the same file; never overwrite the source GLB." >&2
   exit 1
 fi
-if [[ -e "$OUT" && $FORCE -ne 1 ]]; then
+if [[ -e "$OUT" && $FORCE -ne 1 && $DRY_RUN -ne 1 ]]; then
   echo "ERROR: output exists: $OUT (use --force to overwrite)" >&2
   exit 1
 fi
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PYTHON_BIN="${PYTHON:-}"
-if [[ -z "$PYTHON_BIN" ]]; then
-  if command -v python3 >/dev/null 2>&1; then PYTHON_BIN="python3"; else PYTHON_BIN="python"; fi
+if [[ $DRY_RUN -eq 1 ]]; then
+  echo "DRY RUN: $IN -> $OUT"
+  echo "profile=$PROFILE geometry=$GEOMETRY textures=$TEXTURES weld=$WELD simplify=${SIMPLIFY:-none} max_error=${MAX_ERROR:-default} max_size=$MAX_SIZE jpeg_quality=$JPEG_QUALITY lock_border=$LOCK_BORDER"
+  if [[ -n "$TIER" ]]; then
+    TIER_STEPS="prune -> dedup -> weld -> simplify -> reorder"
+    if [[ "$TEXTURES" != "none" ]]; then
+      TIER_STEPS+=" -> standard textures"
+    fi
+    TIER_STEPS+=" -> validate cocos-3.8.8"
+    echo "tier=$TIER steps=$TIER_STEPS"
+  else
+    echo "steps follow the selected geometry/texture modes; no files will be written."
+  fi
+  exit 0
 fi
 
 # --- cocos-3.8.8 compatibility gate (skipped with --allow-extensions / --profile open)
@@ -234,7 +322,11 @@ STEM="${STEM%.*}"
 if [[ -n "$REPORT_DIR" ]]; then
   mkdir -p "$REPORT_DIR" 2>/dev/null || true
   [[ -d "$REPORT_DIR" ]] || { echo "ERROR: cannot create report dir: $REPORT_DIR" >&2; exit 1; }
-  "$PYTHON_BIN" "$SCRIPT_DIR/inspect_glb.py" "$IN" --output "$REPORT_DIR/${STEM}_before.json" --quiet
+  if [[ -n "$TIER" ]]; then
+    "$PYTHON_BIN" "$SCRIPT_DIR/inspect_glb.py" "$IN" --profile "$PROFILE" --output "$REPORT_DIR/${STEM}_before.json" --quiet
+  else
+    "$PYTHON_BIN" "$SCRIPT_DIR/inspect_glb.py" "$IN" --output "$REPORT_DIR/${STEM}_before.json" --quiet
+  fi
 fi
 
 STEP=0
@@ -298,13 +390,21 @@ step_textures() {
   CUR="$out"
 }
 
-case "$GEOMETRY" in
-  cleanup) step_cleanup ;;
-  standard|quantize|meshopt) step_geometry ;;
-  none) ;;
-esac
-if [[ "$TEXTURES" != "none" ]]; then
-  step_textures
+if [[ -n "$TIER" ]]; then
+  step_cleanup
+  step_geometry
+  if [[ "$TEXTURES" != "none" ]]; then
+    step_textures
+  fi
+else
+  case "$GEOMETRY" in
+    cleanup) step_cleanup ;;
+    standard|quantize|meshopt) step_geometry ;;
+    none) ;;
+  esac
+  if [[ "$TEXTURES" != "none" ]]; then
+    step_textures
+  fi
 fi
 
 if [[ "$CUR" == "$IN" ]]; then
@@ -329,6 +429,13 @@ if [[ "$PROFILE" == "cocos-3.8.8" && "$ALLOW_EXTENSIONS" != "1" ]]; then
     exit 1
   elif [[ $PROFILE_RC -ne 0 ]]; then
     echo "ERROR: cannot inspect output GLB: $OUT" >&2
+    exit 1
+  fi
+fi
+
+if [[ -n "$TIER" ]]; then
+  if ! "$SCRIPT_DIR/validate_glb.sh" "$OUT" --profile cocos-3.8.8; then
+    echo "ERROR: tier output failed the Cocos Creator 3.8.8 validation; output kept at $OUT for diagnosis." >&2
     exit 1
   fi
 fi

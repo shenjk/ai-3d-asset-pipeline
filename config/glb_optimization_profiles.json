@@ -66,6 +66,23 @@
       "Count draw calls from inspect_glb.py drawCallsEstimate (per primitive, per unique mesh node instance)."
     ]
   },
+  "optimization_tiers": {
+    "hero": {
+      "simplify_ratio": 0.85,
+      "max_size": 2048,
+      "description": "Hero and close-up assets; conservative vertex reduction and 2K texture cap."
+    },
+    "mid-prop": {
+      "simplify_ratio": 0.65,
+      "max_size": 1024,
+      "description": "General battlefield props; moderate vertex reduction and 1K texture cap."
+    },
+    "clutter": {
+      "simplify_ratio": 0.45,
+      "max_size": 512,
+      "description": "Small debris and distant clutter; stronger vertex reduction and 512px texture cap."
+    }
+  },
   "modes": {
     "cleanup": {
       "needs_blender": false,
@@ -84,6 +101,16 @@
       "adds_extensions": [],
       "lossy": true,
       "notes": "Default geometry mode of optimize_geometry.sh. Adds no extensions and keeps hierarchy/named nodes. weld is opt-in because it can grow small files (sample GLB: 5.6 KB -> 9.35 KB). simplify error default 0.001 of mesh radius."
+    },
+    "tiered_standard": {
+      "needs_blender": false,
+      "tools": ["gltf-transform"],
+      "command": "gltf/optimize_glb.sh in.glb out.glb --tier hero|mid-prop|clutter",
+      "pipeline": ["prune", "dedup", "weld", "simplify", "reorder", "resize", "standard texture policy", "Cocos profile validation"],
+      "adds_extensions": [],
+      "lossy": true,
+      "requires_allow_extensions": false,
+      "notes": "Opt-in one-pass Cocos-safe tier workflow. Explicit --simplify / --max-size / --max-error / --lock-border / --jpeg-quality values override the preset; omitting --tier preserves the current cleanup-only default."
     },
     "textures_standard": {
       "needs_blender": false,

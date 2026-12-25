@@ -149,18 +149,62 @@ git -C ~/.workbuddy/skills/ai-3d-asset-pipeline pull --ff-only
 
 ### 安装脚本依赖
 
-Skill 只提供流程和脚本；实际执行依赖本机工具，按需安装：
+Skill 只提供流程和脚本，软件按你要走的路线安装。只做 GLB 分析需要 Python；标准 GLB 优化需要 glTF Transform；Blender、gltfpack 和 KTX-Software 分别用于 Blender 生产、近似 LOD/高级几何、KTX2 贴图。
+
+#### Python：运行 GLB 分析与 LOD 脚本
+
+安装 [Python 3.8 或更高版本](https://www.python.org/downloads/)。Windows 运行安装包时启用 **Add Python to PATH**；macOS / Linux 可使用 Python 官方安装包或系统包管理器。这里的 Python 脚本只用标准库，不需要额外 `pip install`。检查：
 
 ```bash
-python --version            # 3.8+；inspect_glb.py / generate_lod.py 仅用标准库
-blender --version           # 4.x；Blender 生产路线与深度优化需要
-gltf-transform --version    # 可选：npm install -g @gltf-transform/cli（实测 4.5.1）
-ktx --version               # 可选：KTX-Software >= 4.4（gltf-transform 纹理编码依赖）
-gltfpack -h                 # 可选：meshoptimizer 官方 release 的原生 gltfpack
+python --version
 ```
 
-- `gltfpack` 请使用 meshoptimizer release 的原生二进制；npm 上的 gltfpack 不支持 BasisU/KTX2。
-- `gltf/compress_ktx2.sh` 支持 `ktx`（4.3+ 且含 `create`）与旧版 `toktx`（4.x）；5.x 差异见 `gltf/KTX_CLI_COMPAT.md`。默认生成完整 mip 链，并按 `--format` 自动设置 `--assign-tf/--assign-primaries`（`*_SRGB` → sRGB+BT709，其余 → linear+UNSPECIFIED），产物应通过 `ktx validate --gltf-basisu`。
+#### Blender：新模型生产与深度编辑
+
+从 [Blender 官方下载页](https://www.blender.org/download/)安装项目约定的 Blender 4.x 版本。若需要在终端运行 Blender 自动化脚本，把 Blender 可执行文件所在目录加入 `PATH`；检查：
+
+```bash
+blender --version
+```
+
+#### glTF Transform：标准 GLB 清理、几何和贴图处理
+
+先安装 [Node.js LTS](https://nodejs.org/en/download/)（包含 npm），然后安装本仓验证过的 CLI 版本：
+
+```bash
+node --version
+npm --version
+npm install --global @gltf-transform/cli@4.5.1
+gltf-transform --version
+```
+
+#### gltfpack：无 Blender 近似 LOD 与高级几何模式
+
+从 [meshoptimizer Releases](https://github.com/zeux/meshoptimizer/releases) 下载与你的系统和 CPU 架构对应的原生压缩包，解压后把 `gltfpack` 所在目录加入 `PATH`。检查：
+
+```bash
+gltfpack -h
+```
+
+本仓几何流程使用 meshoptimizer 发布的原生程序。npm 版不支持 BasisU/KTX2 纹理压缩；需要 KTX2 时使用下面的 glTF Transform + KTX-Software 路线。
+
+#### KTX-Software：仅在使用 KTX2 贴图时安装
+
+从 [Khronos KTX-Software Releases](https://github.com/KhronosGroup/KTX-Software/releases) 安装包含 `ktx` CLI 的系统包（本仓 glTF Transform 贴图编码路径要求 `ktx` ≥ 4.4），并把其 `bin` 目录加入 `PATH`。检查：
+
+```bash
+ktx --version
+```
+
+`compress_ktx2.sh` 还兼容部分旧版 `toktx`；版本差异和调用方式见 [`gltf/KTX_CLI_COMPAT.md`](gltf/KTX_CLI_COMPAT.md)。Cocos Creator 3.8.8 不支持 GLB 内嵌的 KTX2 扩展，Cocos 项目通常不需要安装这项工具。
+
+#### Windows 运行 `.sh` 脚本
+
+安装 [Git for Windows](https://git-scm.com/downloads/win) 后用 Git Bash 运行；也可以使用 WSL。PowerShell 本身不能直接执行仓库里的 Bash 脚本。
+
+#### Cocos Creator：仅用于导入和运行时验收
+
+从 [Cocos Creator 官方下载页](https://www.cocos.com/creator-download)或 Cocos Dashboard 安装项目目标版本。它不参与这些 GLB 命令行脚本的处理；若要复现本仓的导入兼容性结论，请使用 Cocos Creator 3.8.8。
 
 ## 快速开始（Blender 源文件路线）
 
@@ -188,38 +232,41 @@ blender -b scene.blend --python blender/glb_exporter.py -- --output //exports/sc
 
 `//` 表示相对当前 `.blend` 文件所在目录。若使用绝对路径，请传入绝对路径。
 
-## 快速开始（现有 GLB 优化路线，无需 Blender）
+## 快速开始（用自然语言操作现有 GLB）
 
-详细能力矩阵、工具限制与已知结论见 `gltf/GLB_OPTIMIZATION.md`；模式与默认参数见 `config/glb_optimization_profiles.json`。默认走 **`cocos-3.8.8` profile**：产出无扩展、PNG/JPEG 贴图的标准 GLB（Cocos Creator 3.8.8 实测可导入）。
+如果已安装 `ai-3d-asset-pipeline` Skill，在同一个 Agent 对话里描述目标并继续补充要求即可；Agent 会先分析 GLB，再选择清理、分级优化或 LOD 流程。详细能力矩阵、脚本边界与已知结论见 `gltf/GLB_OPTIMIZATION.md`。Cocos Creator 3.8.8 默认产出无扩展、PNG/JPEG 贴图的标准 GLB。
+
+**先分析，再决定如何处理：**
+
+> 用 `@ai-3d-asset-pipeline` 只读分析 `E:/models/tank.glb`，生成前置报告并说明兼容性、命名空节点、几何和贴图情况。先不要修改文件；根据结果建议适合的优化方式和档位。
+
+**在同一对话里继续执行：**
+
+> 按你刚才建议的 `hero` 档处理这辆坦克，输出到 `E:/models/out/tank_hero.glb`，保留源文件。生成前后报告、检查命名节点和贴图变化，并确认结果通过 Cocos Creator 3.8.8 校验。
+
+**继续调整参数：**
+
+> 保持 `mid-prop` 档，但把顶点简化目标改成 0.8、贴图最长边限制为 1536，并锁定边界。Normal 和 ORM 贴图保留 PNG，输出到新文件；完成后汇报这些调整和验证结果。
+
+**批量处理前先预览：**
+
+> 检查 `E:/models/debris/` 下的 GLB，为每个文件规划 `clutter` 档处理，先展示每个资产的预览步骤和输出路径，暂时不要写文件。
+
+> 预览方案可以，继续逐个处理到 `E:/models/out/debris/`。每个资产独立生成前后报告并校验，保留原文件；如果某个文件不兼容或处理失败，跳过它并说明原因。
+
+这些档位是**有损的一次处理预设**：`hero` 顶点简化目标 `0.85`、贴图上限 `2048`；`mid-prop` 为 `0.65` / `1024`；`clutter` 为 `0.45` / `512`。档位会组合清理、焊接、标准几何简化与重排、标准贴图处理，并校验 Cocos 3.8.8；不会生成 KTX2、Meshopt 或量化扩展。未指定档位时仍使用原有默认清理。更多自然语言任务示例见下方“示例 0”。
+
+<details>
+<summary>需要在终端或自动化脚本中直接调用时</summary>
 
 ```bash
-# 1. 结构与兼容性分析（只读，纯 Python；--profile cocos-3.8.8 输出 compatibility）
-python gltf/inspect_glb.py tank.glb --profile cocos-3.8.8 --output reports/tank_before.json
-
-# 2. 默认快速清理：prune 未引用资源 + dedup，不新增 glTF 扩展
-./gltf/optimize_glb.sh tank.glb tank_clean.glb
-
-# 3. 标准几何优化（默认 standard：顶点重排；可选 --weld / --simplify；无扩展）
-./gltf/optimize_geometry.sh tank.glb tank_std.glb
-./gltf/optimize_geometry.sh tank.glb tank_std_lod.glb --simplify 0.5 --lock-border
-
-# 4. 标准贴图优化（默认 standard：可选缩放；不透明 BaseColor/Emissive → JPEG，Normal/ORM 保持 PNG）
-./gltf/optimize_textures.sh tank.glb tank_std_tex.glb --max-size 1024 --jpeg-quality 88
-
-# 5. 无 Blender 近似 LOD（整文件比例简化，输出 <stem>_lodN.glb，无新增扩展）
-python gltf/generate_lod.py tank.glb --category hero
-
-# 6. 把旧的高级产物（KTX2 / 量化）转回标准 GLB
-./gltf/normalize_glb.sh tank_old_khr.glb tank_std.glb
-
-# 7. 校验（结构 + 兼容 profile + glTF 规范）
-./gltf/validate_glb.sh tank_std.glb --report reports/tank_after.json
+./gltf/optimize_glb.sh tank.glb tank_hero.glb --tier hero --report-dir reports
+./gltf/optimize_glb.sh cover.glb cover_mid.glb --tier mid-prop --simplify 0.8 --max-size 1536 --lock-border
 ```
 
-组合入口：`./gltf/optimize_glb.sh <in.glb> <out.glb> [--profile cocos-3.8.8|open] [--geometry cleanup|none|standard|quantize|meshopt] [--textures none|standard|mixed|etc1s|uastc] ...`。
-默认 `--profile cocos-3.8.8 --geometry cleanup --textures none`：仅无损清理、产出标准兼容 GLB。`quantize` / `meshopt` / `mixed` / `etc1s` / `uastc` 会引入扩展，在默认 profile 下被拒绝（exit 2），需加 `--allow-extensions` 或 `--profile open`（`open` 等价于放行扩展，`--report-dir` 报告改按 `--profile none` 输出）。`optimize_geometry.sh`、`optimize_textures.sh`、`generate_lod.py` 的扩展模式同样需要 `--allow-extensions`。
+</details>
 
-默认 profile 还会检查输入与输出：输入本身带 `KHR_texture_basisu` / `KHR_mesh_quantization` / `EXT_meshopt_compression` 等 Cocos 3.8.8 不兼容扩展时，各脚本在改动前以 exit 2 停止并提示先跑 `normalize_glb.sh`（或显式 `--allow-extensions`）；standard 产物写出后再按 `cocos-3.8.8` profile 复核，不通过则 exit 1 并保留产物供诊断。
+tier 不能与 `--profile open`、`--allow-extensions` 或扩展型几何/贴图模式组合；`--textures none` 可跳过贴图步骤。参数和脚本接口见 `gltf/GLB_OPTIMIZATION.md` 与 `gltf/optimize_glb.sh --help`。
 
 ## 使用示例（详细）
 
@@ -241,29 +288,45 @@ python gltf/generate_lod.py tank.glb --category hero
 
 ### 示例 0：用自然语言让 Agent 执行（推荐）
 
-安装 Skill 后，可以直接把任务交给 Agent，由它按 `SKILL.md` 的准则调用脚本、生成报告并做验收提醒。以下提示词可直接复制修改：
+安装 Skill 后，建议在同一个 Agent 对话里逐步描述目标、查看分析结果，再用自然语言继续或调整任务。Agent 会按 `SKILL.md` 选择对应工具；以下示例展示这种接续方式：
 
 **0.1 只读分析（不改文件）**
 
 > 用 `@ai-3d-asset-pipeline` 分析 `E:/models/tank.glb`，只做只读检查，不要修改任何文件。把 JSON 报告写到 `E:/models/reports/tank_before.json`，并汇总：Draw Call 估算、实例化三角面、材质/贴图数量、贴图显存估算、命名空节点、实例化候选、`extensionsRequired` 和所有 warnings。如果缺少分析工具请直接说明。
 
-**0.2 安全清理（默认模式）**
+**0.2 根据分析结果继续做默认清理**
 
-> 用 `@ai-3d-asset-pipeline` 对 `E:/models/tank.glb` 做默认快速清理，输出 `E:/models/out/tank_clean.glb`，禁止覆盖原文件。要求：清理前生成 `E:/models/reports/tank_before.json`，清理后生成 `tank_after.json`，运行 `validate_glb.sh`；最后对比前后文件大小、节点数、材质/贴图数量、命名空节点和扩展列表，若命名空节点丢失或 `extensionsRequired` 非空必须报告。
+> 接着刚才的分析结果，对 `E:/models/tank.glb` 做默认快速清理，输出到 `E:/models/out/tank_clean.glb`，保留源文件。生成前后报告并验证；最后对比文件大小、节点数、材质和贴图数量、命名空节点及扩展列表。
 
-**0.3 先输出兼容版，再按目标运行时决定是否启用扩展**
+**0.3 根据建议继续做分级优化（有损，Cocos 标准 GLB）**
+
+> 继续按 `hero` 档处理 `E:/models/tank.glb`，输出到 `E:/models/out/tank_hero.glb`，保留源文件。这个档位使用简化目标 0.85 和贴图上限 2048；生成前后报告并通过 Cocos 3.8.8 校验，最后说明几何和贴图的变化。
+
+**0.4 先预览，再继续批量处理**
+
+> 先检查 `E:/models/debris/` 下的 GLB，并逐个展示按 `clutter` 档处理会做什么、输出到哪里。暂时不要写入文件。
+
+> 预览没问题，继续逐个处理到 `E:/models/out/debris/`。保留输入文件，每个资产单独生成报告并校验；`clutter` 档的简化目标是 0.45、贴图上限是 512。遇到不兼容资产时跳过并报告。
+
+**0.5 在上一轮方案上继续改参数**
+
+> 继续处理 `E:/models/cover.glb`，使用 `mid-prop` 档，但把简化目标改成 0.8、贴图最长边改成 1536，并锁定几何边界。输出新文件，保留 Normal 和 ORM 的 PNG 格式，生成前后报告并校验。
+
+**0.6 先输出兼容版，再按目标运行时决定是否启用扩展**
 
 > 用 `@ai-3d-asset-pipeline` 处理 `E:/models/tank.glb`：先用默认清理输出 `E:/models/out/tank_clean.glb`（不要覆盖原文件，保留炮塔/炮口等命名空节点），运行 `validate_glb.sh` 与 `inspect_glb.py` 并对比前后报告。然后判断：我的目标是 Cocos Creator 3.8.x 时，只保留这份无扩展标准 GLB，不要生成 meshopt 或 KTX2 版本（这些扩展不被支持）；如果目标运行时已确认支持 `EXT_meshopt_compression` 与 `KHR_texture_basisu`，再分别生成 meshopt 版和 `mixed` KTX2 版（`--max-size 1024`），并报告各自新增的 `extensionsRequired` 与验证要求。
 
 > 说明：Cocos Creator 3.8.8 实测不支持 `KHR_texture_basisu`、`EXT_meshopt_compression`、`KHR_mesh_quantization`（见 `gltf/GLB_OPTIMIZATION.md` §2.5）。
 
-**0.4 无 Blender 近似 LOD**
+**0.7 无 Blender 近似 LOD**
 
 > 用 `@ai-3d-asset-pipeline` 的免 Blender LOD 流程，为 `E:/models/tank.glb` 按 `hero` 类别生成 LOD，输出到 `E:/models/out/lod/`，报告写到 `E:/models/reports/tank_lod.json`。先检查 `gltfpack` 是否可用；完成后列出每个 LOD 的三角面比例、文件大小比例和扩展列表，并说明该流程不做对象级 LOD 的局限。
 
-**0.5 判断是否需要进入 Blender**
+**0.8 判断是否需要进入 Blender**
 
 > 用 `@ai-3d-asset-pipeline` 评估 `E:/models/tank.glb`：先只读分析，列出哪些问题/优化必须进入 Blender（如 UV 重展、法线烘焙、对象级 LOD、PBR 材质重建），给出保留原文件的导入/导出顺序和往返差异检查清单，不要直接修改原文件。
+
+下面的示例 1 及之后章节是手动终端操作参考。通过 Agent 使用时，优先参考示例 0，在同一对话中用自然语言描述目标和后续调整即可。
 
 ### 示例 1：Blender 源文件 → 检查 → LOD → 烘焙 → 导出 → 清理
 
@@ -425,7 +488,7 @@ mkdir -p "$OUT" "$REP"
 - `optimize_geometry.sh --mode quantize|meshopt` 未带 `--allow-extensions` 时直接 exit 2（不会调用 gltfpack）；默认 profile 下输入含不兼容扩展也会在改动前 exit 2，standard 产物写出后按 `cocos-3.8.8` profile 复核。
 - `--mode meshopt` 引入 `KHR_mesh_quantization` + `EXT_meshopt_compression`；`--mode quantize` 只引入 `KHR_mesh_quantization`。两者都会写入 `extensionsRequired`。**Cocos Creator 3.8.8 实测**：仅 `KHR_mesh_quantization` 会告警"未支持的 GLTF 扩展"；`EXT_meshopt_compression` 导致整个 GLB 导入失败（`Start offset ... outside the bounds of the bufferRange`）。**不要将这两种产物交付给 Cocos Creator 3.8.x**；其他运行时须先实测。
 - `gltfpack` 可能把网格拆到一个新的未命名子节点下；命名节点、命名材质和 `extras` 会通过 `-kn -km -ke` 保留。检查 `inspect_glb.py` 的节点数、命名空节点和实例化候选。
-- `--simplify` 在 `optimize_glb.sh` 中需 `--geometry standard|quantize|meshopt`，不能与 `cleanup` 同用；不要对 hero 资产盲目简化。需要“无新增扩展的简化副本”时也可用示例 5 的 `generate_lod.py`。
+- 普通 `optimize_glb.sh` 调用中的 `--simplify` 需配 `--geometry standard|quantize|meshopt`，不能与 `cleanup` 同用；`--tier` 会自动选择 standard 几何并应用档位简化目标。对 hero 资产先检查轮廓和细长部件；需要多级简化副本时可用示例 5 的 `generate_lod.py`。
 - 简化前检查炮管、履带、天线等细长件是否断裂；`--lock-border` 可减少开放边界裂缝。
 - gltf-transform 会丢 `textures[].name`，脚本结束时会用 `gltf/restore_texture_names.py` 从源 GLB 回填，避免 Cocos 出现 `UnnamedTexture-N`。
 
@@ -610,7 +673,7 @@ blender -b scene.blend --python blender/mesh_analyzer.py -- --help
 
 1. 保留原始 GLB，永不原地覆盖。
 2. `inspect_glb.py` 生成基线报告（Draw Call 估算、三角面、贴图与显存估算、命名空节点、扩展）。
-3. 只需清理 → 默认 `optimize_glb.sh`；需要几何压缩 → `optimize_geometry.sh`；需要 KTX2 → `optimize_textures.sh`。
+3. 告诉 Agent 目标是只清理、按资产等级综合处理，还是单独优化几何/贴图；它会选择默认清理、tier、几何或贴图流程（脚本入口分别为 `optimize_glb.sh`、`optimize_geometry.sh`、`optimize_textures.sh`）。
 4. 需要近似 LOD → `generate_lod.py`；需要对象级 LOD、UV 重展、法线修复或烘焙 → 进入 Blender 深度流程（见 `gltf/GLB_OPTIMIZATION.md`）。
 5. `validate_glb.sh` 校验，对比修改前后的 inspect 报告，再在 Cocos 目标版本与真机验收。
 
@@ -633,4 +696,4 @@ blender -b scene.blend --python blender/mesh_analyzer.py -- --help
 - KTX2/Basis 文件不代表 GPU 显存必然降低；运行时必须转码到设备支持的 GPU 压缩格式。
 - Cocos Creator 对 `EXT_meshopt_compression`、`KHR_texture_basisu`、`KHR_mesh_quantization` 的导入和运行时支持须按实际版本验证。**Cocos Creator 3.8.8 实测**：这三种扩展均不支持（KTX2 内嵌图报 `Unknown image type`；meshopt GLB 整体导入失败；quantization 告警不支持），仅无扩展的标准 GLB 可正常导入。对 Cocos 3.8.x 脚本默认走 `cocos-3.8.8` profile（`cleanup` / `standard` 几何 / `standard` 贴图），扩展模式需显式 `--allow-extensions`；贴图压缩交给 Cocos 构建面板；导入器开关与运行时优化见 `cocos/IMPORT_SETTINGS.md`、`cocos/RUNTIME_OPTIMIZATION.md`，实测与 profile 规则见 `gltf/GLB_OPTIMIZATION.md` §2.5。
 - 体积变小不等于性能提升：合并 Mesh 可能破坏视锥剔除与实例化，需以 Cocos 真机实测为准。
-- `config/glb_optimization_profiles.json`、`config/quality_profiles.json`、`config/texture_profiles.json` 是参数参考/预算说明；目前仅 `config/lod_profiles.json` 被 `generate_lod.py` 直接读取，其余参数通过命令行显式传入。`cocos_budget` 数字为起点参考、非真机实测值，需按 `cocos/performance_acceptance.md` 校准。
+- `config/glb_optimization_profiles.json` 中的 `optimization_tiers` 由 `optimize_glb.sh --tier` 直接读取；`config/lod_profiles.json` 由 LOD 工具读取。`config/glb_optimization_profiles.json` 中的 `cocos_budget`、`config/quality_profiles.json`、`config/texture_profiles.json` 仍是参考预算/说明，不自动覆盖命令行选项。预算数值不是设备实测值，需按 `cocos/performance_acceptance.md` 校准。

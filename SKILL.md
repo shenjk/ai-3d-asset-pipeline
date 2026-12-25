@@ -1,6 +1,6 @@
 ---
 name: ai-3d-asset-pipeline
-description: Blender 到 GLB 的写实 3D 资产分析、材质/UV 检查、LOD 生成、贴图烘焙和导出流程，以及现有 GLB 的免 Blender 优化（清理、标准几何/贴图优化、量化/Meshopt、KTX2、近似 LOD、normalize、校验）。默认 cocos-3.8.8 兼容 profile（无扩展、PNG/JPEG）；面向 Cocos Creator 3.8.4+、微信小游戏与 PC 的写实中型战场场景。
+description: Blender 到 GLB 的写实 3D 资产分析、材质/UV 检查、LOD 生成、贴图烘焙和导出流程，以及现有 GLB 的免 Blender 优化（清理、按资产等级组合优化、标准几何/贴图优化、量化/Meshopt、KTX2、近似 LOD、normalize、校验）。默认 cocos-3.8.8 兼容 profile（无扩展、PNG/JPEG）；面向 Cocos Creator 3.8.4+、微信小游戏与 PC 的写实中型战场场景。
 ---
 
 # AI 3D Asset Pipeline Skill
@@ -67,6 +67,7 @@ description: Blender 到 GLB 的写实 3D 资产分析、材质/UV 检查、LOD 
 
 1. **先分析**：`python gltf/inspect_glb.py tank.glb --profile cocos-3.8.8 --output reports/tank_before.json`（只读：Draw Call 估算、三角面、贴图与显存估算、命名空节点、实例化候选、扩展、`compatibility{profile, ok, issues}`）。
 2. **模式 A 快速清理（默认）**：`./gltf/optimize_glb.sh tank.glb tank_clean.glb`。执行 `prune --keep-leaves true --keep-solid-textures true` + `dedup`，无扩展，保留命名空节点（炮塔/炮口枢轴）；贴图名由 `restore_texture_names.py` 回填。
+   - **按资产等级一键优化（有损）**：已有 GLB 需要一次完成清理、几何和贴图预算时，调用 `./gltf/optimize_glb.sh tank.glb tank_hero.glb --tier hero --report-dir reports`。`hero` / `mid-prop` / `clutter` 分别使用顶点简化目标 `0.85` / `0.65` / `0.45` 与贴图边长上限 `2048` / `1024` / `512`；依次执行 cleanup、weld、standard simplify/reorder、standard 贴图处理，再校验 Cocos 3.8.8。可用 `--simplify`、`--max-size`、`--max-error`、`--lock-border`、`--jpeg-quality` 调整单次参数；要先预览时加 `--dry-run`。此路径不产生 glTF 扩展。未提供 `--tier` 时仍走上面的默认清理。
 3. **标准几何/贴图（默认，无扩展，Cocos 3.8.8 可用）**：`./gltf/optimize_geometry.sh tank.glb tank_std.glb`（默认 `standard`：`reorder --target performance`，可选 `--weld`（opt-in，可能变大）与 `--simplify <ratio> --max-error <fraction> --lock-border`，`--ratio` 为顶点比例、`--error` 默认 0.001 网格半径比例）；`./gltf/optimize_textures.sh tank.glb tank_std_tex.glb [--max-size N] [--jpeg-quality 88]`（默认 `standard`：仅 OPAQUE 材质 BaseColor/Emissive 转 JPEG，Normal/ORM 保持 PNG；`alphaMode` 为 MASK/BLEND 时 BaseColor 保持 PNG）。或 `./gltf/optimize_glb.sh ... --geometry standard --textures standard`。默认门禁先检查输入是否兼容 `cocos-3.8.8`（不兼容先 `normalize_glb.sh`，否则 exit 2），standard 产物写出后再复核 profile。
 4. **高级模式（仅限已验证支持扩展的运行时；Cocos 3.8.8 不可用，需 `--allow-extensions`）**：`optimize_geometry.sh ... --mode meshopt|quantize --allow-extensions`（`KHR_mesh_quantization` / `EXT_meshopt_compression`）；`optimize_textures.sh ... --mode mixed|etc1s|uastc --allow-extensions`（`KHR_texture_basisu`，需 KTX-Software `ktx` ≥ 4.4）；`generate_lod.py ... --quantize|--meshopt --allow-extensions`；`optimize_glb.sh ... --geometry meshopt|quantize --textures mixed|etc1s|uastc --allow-extensions`。默认 profile 下这些组合直接 exit 2（所有入口统一拦截，不静默产出扩展 GLB）。
 5. **normalize（高级产物 → 标准 GLB）**：`./gltf/normalize_glb.sh old_adv.glb fixed_std.glb`。`ktxdecompress` → `dequantize` → `prune` → `dedup` → 自动 `validate_glb.sh --profile cocos-3.8.8`；检测到 `EXT_meshopt_compression` 直接报错（无法反解，回源重导）。
