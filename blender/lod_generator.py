@@ -43,9 +43,22 @@ def main():
                 dup.select_set(True)
                 bpy.ops.object.modifier_apply(modifier=mod.name)
                 dup.select_set(False)
+            # Counts must come from the evaluated mesh: dup.data still holds the
+            # un-decimated source mesh while the modifier is kept live (no --apply).
+            bpy.context.view_layer.update()
+            depsgraph = bpy.context.evaluated_depsgraph_get()
+            eval_obj = dup.evaluated_get(depsgraph)
+            eval_mesh = eval_obj.to_mesh()
+            try:
+                vertices = len(eval_mesh.vertices)
+                polygons = len(eval_mesh.polygons)
+            finally:
+                eval_obj.to_mesh_clear()
             report.append({
                 "source": src.name, "lod": dup.name, "ratio": float(ratio),
-                "vertices": len(dup.data.vertices), "polygons": len(dup.data.polygons),
+                "vertices": vertices, "polygons": polygons,
+                "source_vertices": len(src.data.vertices),
+                "source_polygons": len(src.data.polygons),
                 "modifier_applied": bool(args.apply)
             })
     write_json(args.output, {"category": args.category, "generated": report,

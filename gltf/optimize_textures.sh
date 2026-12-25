@@ -124,6 +124,43 @@ if [[ -e "$OUT" && $FORCE -ne 1 ]]; then
   echo "ERROR: output exists: $OUT (use --force to overwrite)" >&2
   exit 1
 fi
+# --- cocos-3.8.8 compatibility gate (standard mode only; KTX2 needs --allow-extensions)
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PYTHON_BIN="${PYTHON:-}"
+if [[ -z "$PYTHON_BIN" ]]; then
+  if command -v python3 >/dev/null 2>&1; then PYTHON_BIN="python3"; else PYTHON_BIN="python"; fi
+fi
+
+profile_check() {
+  # $1 = glb; 0 = compatible, 3 = issues on stdout, 2 = unreadable/bad args
+  local file="$1" msg rc=0
+  msg="$("$PYTHON_BIN" "$SCRIPT_DIR/inspect_glb.py" "$file" --profile cocos-3.8.8 --strict-profile --quiet 2>&1 >/dev/null)" || rc=$?
+  if [[ $rc -eq 3 ]]; then
+    msg="${msg#PROFILE CHECK FAILED \[cocos-3.8.8\]: }"
+    printf '%s\n' "$msg"
+  fi
+  return $rc
+}
+
+if [[ "$MODE" == "standard" && "$ALLOW_EXTENSIONS" != "1" ]]; then
+  command -v "$PYTHON_BIN" >/dev/null 2>&1 || {
+    echo "ERROR: Python 3 is required for the cocos-3.8.8 profile gate." >&2
+    echo "       Install Python 3.8+, or pass --allow-extensions (skips the gate)." >&2
+    exit 1
+  }
+  PROFILE_RC=0
+  PROFILE_ISSUES="$(profile_check "$IN")" || PROFILE_RC=$?
+  if [[ $PROFILE_RC -eq 3 ]]; then
+    echo "ERROR: input GLB is not Cocos Creator 3.8.8 compatible:" >&2
+    printf '%s\n' "$PROFILE_ISSUES" >&2
+    echo "       Run ./gltf/normalize_glb.sh \"$IN\" <fixed.glb> first, or pass --allow-extensions if the extensions are intentional." >&2
+    exit 2
+  elif [[ $PROFILE_RC -ne 0 ]]; then
+    echo "ERROR: cannot parse input GLB: $IN" >&2
+    exit 2
+  fi
+fi
+
 command -v gltf-transform >/dev/null 2>&1 || {
   echo "ERROR: gltf-transform not found. Install with: npm install -g @gltf-transform/cli" >&2
   exit 1
@@ -134,12 +171,6 @@ if [[ "$MODE" != "standard" ]]; then
     echo "       Legacy 'toktx' alone is not used by gltf-transform; see gltf/KTX_CLI_COMPAT.md." >&2
     exit 1
   }
-fi
-
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PYTHON_BIN="${PYTHON:-}"
-if [[ -z "$PYTHON_BIN" ]]; then
-  if command -v python3 >/dev/null 2>&1; then PYTHON_BIN="python3"; else PYTHON_BIN="python"; fi
 fi
 
 OUT_DIR="$(dirname "$OUT")"
@@ -255,8 +286,26 @@ PY
       || echo "WARN: could not restore texture names (non-fatal)." >&2
   fi
 
+  if [[ "$ALLOW_EXTENSIONS" != "1" ]]; then
+    PROFILE_RC=0
+    PROFILE_ISSUES="$(profile_check "$OUT")" || PROFILE_RC=$?
+    if [[ $PROFILE_RC -eq 3 ]]; then
+      echo "ERROR: output GLB fails the cocos-3.8.8 profile check:" >&2
+      printf '%s\n' "$PROFILE_ISSUES" >&2
+      echo "       Output kept at $OUT for diagnosis; normalize the source first or pass --allow-extensions." >&2
+      exit 1
+    elif [[ $PROFILE_RC -ne 0 ]]; then
+      echo "ERROR: cannot inspect output GLB: $OUT" >&2
+      exit 1
+    fi
+  fi
+
   echo "Wrote $OUT"
-  echo "NOTE: standard mode keeps PNG/JPEG only; adds no glTF extensions (Cocos Creator 3.8.8 compatible)."
+  if [[ "$ALLOW_EXTENSIONS" != "1" ]]; then
+    echo "NOTE: standard mode keeps PNG/JPEG only; adds no glTF extensions; output passed the cocos-3.8.8 profile check."
+  else
+    echo "NOTE: standard mode keeps PNG/JPEG only; adds no glTF extensions; profile gate skipped (--allow-extensions)."
+  fi
   echo "NOTE: Normal/ORM stay PNG (do not JPEG-compress data textures). JPEG reduces download size, not GPU memory; 2048^2 RGBA decodes to ~16 MiB."
   exit 0
 fi

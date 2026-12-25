@@ -3,7 +3,7 @@
 适用对象：AI 生成、下载或上游交付的 `.glb`，手上不一定有 `.blend` 源文件。
 目标：在不破坏写实外观和游戏逻辑（命名节点、炮塔/炮口枢轴、材质槽）的前提下，做可验证的体积/显存/性能优化。
 
-> **Cocos 目标默认约束**：只交付**无扩展的标准 GLB（PNG/JPEG 贴图）**。脚本默认走 `cocos-3.8.8` profile：`optimize_geometry.sh` 默认 `standard`（gltf-transform，无扩展）、`optimize_textures.sh` 默认 `standard`（仅对不透明 BaseColor/Emissive 转 JPEG，Normal/ORM 保持 PNG）、`optimize_glb.sh` 默认 `--profile cocos-3.8.8`（拒绝引入扩展的模式）、`validate_glb.sh` 默认 `--profile cocos-3.8.8`（`extensionsRequired` 为空、`extensionsUsed` 白名单、图片仅 png/jpeg）。`KHR_texture_basisu`、`EXT_meshopt_compression`、`KHR_mesh_quantization` 在 Cocos Creator 3.8.8 不可用（§2.5），仅当目标运行时验证支持时加 `--allow-extensions`（或 `--profile open`）才产出。误用扩展的产物用 `gltf/normalize_glb.sh` 转回标准 GLB。
+> **Cocos 目标默认约束**：只交付**无扩展的标准 GLB（PNG/JPEG 贴图）**。脚本默认走 `cocos-3.8.8` profile：`optimize_geometry.sh` 默认 `standard`（gltf-transform，无扩展）、`optimize_textures.sh` 默认 `standard`（仅对不透明 BaseColor/Emissive 转 JPEG，Normal/ORM 保持 PNG）、`optimize_glb.sh` 默认 `--profile cocos-3.8.8`（拒绝引入扩展的模式）、`validate_glb.sh` 默认 `--profile cocos-3.8.8`（`extensionsRequired` 为空、`extensionsUsed` 白名单、图片仅 png/jpeg）。`KHR_texture_basisu`、`EXT_meshopt_compression`、`KHR_mesh_quantization` 在 Cocos Creator 3.8.8 不可用（§2.5），仅当目标运行时验证支持时加 `--allow-extensions`（或 `--profile open`）才产出。误用扩展的产物用 `gltf/normalize_glb.sh` 转回标准 GLB。门禁覆盖所有入口：`optimize_geometry.sh` / `optimize_textures.sh` / `generate_lod.py` 的扩展模式未加 `--allow-extensions` 一律 exit 2；默认 profile 下输入已有不兼容扩展时在改动前 exit 2 并提示先 normalize，standard 产物写出后再复核 profile（不通过 exit 1 并保留产物供诊断）。
 
 ## 0. 先纠正几个常见误解（核验结果）
 
@@ -71,15 +71,15 @@
 
 ```bash
 # 量化 + EXT_meshopt_compression
-./gltf/optimize_geometry.sh tank.glb tank_meshopt.glb --mode meshopt
+./gltf/optimize_geometry.sh tank.glb tank_meshopt.glb --mode meshopt --allow-extensions
 # 仅 KHR_mesh_quantization
-./gltf/optimize_geometry.sh tank.glb tank_quant.glb --mode quantize
+./gltf/optimize_geometry.sh tank.glb tank_quant.glb --mode quantize --allow-extensions
 # 经统一入口必须显式放行
 ./gltf/optimize_glb.sh tank.glb tank_meshopt.glb --geometry meshopt --allow-extensions
 ```
 
 `gltfpack` 在量化/Meshopt 模式下会**把网格拆到新的未命名子节点**并挂到原命名节点下（`Hull → 未命名 mesh 节点`），命名节点、命名材质、extras 保留（`-kn -km -ke`）。
-Cocos 3.8.8：`EXT_meshopt_compression` GLB 导入失败；仅 `KHR_mesh_quantization` 告警不支持。不要在 Cocos 3.8.x 交付这两种产物（可用 `--profile open` 绕开 profile 拦截）。
+Cocos 3.8.8：`EXT_meshopt_compression` GLB 导入失败；仅 `KHR_mesh_quantization` 告警不支持。不要在 Cocos 3.8.x 交付这两种产物；未加 `--allow-extensions` 时脚本 exit 2，加 `--allow-extensions`（或 `optimize_glb.sh --profile open`）仅用于已验证支持扩展的运行时。
 
 ### 模式 B：纹理优化（无 Blender）
 
@@ -155,7 +155,7 @@ python gltf/generate_lod.py tank.glb --ratios 0.5,0.25,0.1 --output-dir lod
 ```
 
 - 读取 `config/lod_profiles.json` 的比例；输出 `<stem>_lodN.glb`（小写）与 `reports/<stem>_glb_lod_report.json`。
-- 默认 `-noq`（不引入量化扩展），可选 `--quantize` / `--meshopt`（Cocos 3.8.8 不可用）；始终 `-kn -km -ke`。
+- 默认 `-noq`（不引入量化扩展），可选 `--quantize` / `--meshopt`（Cocos 3.8.8 不可用；未带 `--allow-extensions` 时 exit 2）；始终 `-kn -km -ke`。默认先检查输入 `cocos-3.8.8` 兼容性（不兼容则提示 `normalize_glb.sh`），输出逐个复核，不通过则删除该 LOD 并 exit 1。
 - `config/lod_profiles.json` 中 `cocos_3_8_8` / `cocos_budget` 为元数据块（不是比例列表）；误用作 `--category` 会明确报错并列出可用的比例类别。
 - 局限：单一比例作用于整个文件、顶点/UV 接缝保持有限、不生成引擎内 LOD 切换配置。报告里已标注该警告。
 
@@ -176,7 +176,7 @@ KTX-Software 5.x：`gltf-transform` 4.5.1 内部生成 `ktx create --format ... 
 ### 4.1 管线
 
 - 默认路径（cleanup / standard 几何 / standard 贴图 / normalize）输出无扩展、PNG/JPEG，`validate_glb.sh` 返回 `RESULT: OK (spec + profile cocos-3.8.8)`；带 KTX2 / 量化 / meshopt 的输入在默认 profile 下判 FAILED（exit 1）。
-- `optimize_glb.sh` 与 `optimize_textures.sh` 在默认 profile 下拒绝引入扩展的模式（exit 2），要求 `--allow-extensions` 或 `--profile open`。
+- `optimize_glb.sh`、`optimize_geometry.sh`、`optimize_textures.sh`、`generate_lod.py` 在默认 profile 下均拒绝引入扩展的模式（exit 2），要求 `--allow-extensions`（`optimize_glb.sh` 也可用 `--profile open`，其 `--report-dir` 报告改按 `--profile none` 输出）。未放行扩展时，输入不兼容会在改动前 exit 2 并提示 `normalize_glb.sh`；standard 产物写出后复核不通过则 exit 1 并保留产物。
 - `normalize_glb.sh`：KTX2 → PNG、量化 → float32 通过；`EXT_meshopt_compression` 直接拒绝（exit 1）。
 - 贴图名：gltf-transform 会丢 `textures[].name`，`restore_texture_names.py` 按 `images[].name` / 字节哈希从源 GLB 回填（优化脚本结束时自动调用）。
 - `alphaMode` 为 MASK/BLEND 时 BaseColor 保持 PNG，仅转 Emissive；无可转换贴图时输出未改动副本并提示。

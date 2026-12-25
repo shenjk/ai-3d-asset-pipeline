@@ -4,7 +4,7 @@
   "default_profile": "cocos-3.8.8",
   "profiles": {
     "cocos-3.8.8": {
-      "description": "Extension-free standard GLB for Cocos Creator 3.8.8 (verified 2026-12-25). Default in optimize_glb.sh / optimize_geometry.sh / optimize_textures.sh / validate_glb.sh.",
+      "description": "Extension-free standard GLB for Cocos Creator 3.8.8 (verified 2026-12-25). Default in optimize_glb.sh / optimize_geometry.sh / optimize_textures.sh / generate_lod.py / validate_glb.sh. Every entry point rejects extension-adding modes unless --allow-extensions is given, rejects inputs that already carry incompatible extensions (exit 2; run normalize_glb.sh first), and re-checks standard outputs against this profile (exit 1 on failure, output kept).",
       "extensions_required": [],
       "extensions_used_whitelist": [
         "KHR_lights_punctual",
@@ -17,9 +17,10 @@
       "image_formats": ["png", "jpeg"],
       "allow_extension_modes": false,
       "blocked_modes": [
-        "geometry quantize (KHR_mesh_quantization)",
-        "geometry meshopt (EXT_meshopt_compression)",
-        "textures mixed|etc1s|uastc (KHR_texture_basisu)"
+        "geometry quantize (KHR_mesh_quantization) - optimize_geometry.sh / optimize_glb.sh",
+        "geometry meshopt (EXT_meshopt_compression) - optimize_geometry.sh / optimize_glb.sh",
+        "textures mixed|etc1s|uastc (KHR_texture_basisu) - optimize_textures.sh / optimize_glb.sh",
+        "LOD --quantize/--meshopt - generate_lod.py"
       ]
     },
     "open": {

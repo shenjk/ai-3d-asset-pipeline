@@ -23,7 +23,8 @@
     "note": "Metadata block (not a ratio list). Cocos Creator 3.8.8 target rules for generate_lod.py output.",
     "output_naming": "<stem>_lod<N>.glb (lowercase, N starts at 1)",
     "default_flags": "-noq (no KHR_mesh_quantization), -kn -km -ke (keep names/extras)",
-    "forbidden_flags": ["--quantize", "--meshopt"],
+    "forbidden_flags": ["--quantize (exit 2 unless --allow-extensions)", "--meshopt (exit 2 unless --allow-extensions)"],
+    "profile_gate": "Input must pass the cocos-3.8.8 profile (exit 2, run normalize_glb.sh first); each generated LOD is re-checked and removed on failure (exit 1).",
     "import": "Keep LODs as separate GLB assets or let the Cocos importer 'lods' option generate LODs from the LOD0 mesh; see cocos/IMPORT_SETTINGS.md",
     "runtime": "Switch with cc.LODGroup or distance-based script; see cocos/RUNTIME_OPTIMIZATION.md"
   },

@@ -182,7 +182,7 @@ blender -b scene.blend --python blender/lod_generator.py -- --profile config/lod
 # 5. 贴图烘焙（先在副本文件/测试场景中执行）
 blender -b scene.blend --python blender/texture_baker.py -- --resolution 2048 --output-dir //baked
 
-# 6. 导出 GLB
+# 6. 导出 GLB（默认应用修改器；需要保留实时修改器时加 --no-apply-modifiers）
 blender -b scene.blend --python blender/glb_exporter.py -- --output //exports/scene.glb
 ```
 
@@ -217,7 +217,9 @@ python gltf/generate_lod.py tank.glb --category hero
 ```
 
 组合入口：`./gltf/optimize_glb.sh <in.glb> <out.glb> [--profile cocos-3.8.8|open] [--geometry cleanup|none|standard|quantize|meshopt] [--textures none|standard|mixed|etc1s|uastc] ...`。
-默认 `--profile cocos-3.8.8 --geometry cleanup --textures none`：仅无损清理、产出标准兼容 GLB。`quantize` / `meshopt` / `mixed` / `etc1s` / `uastc` 会引入扩展，在默认 profile 下被拒绝（exit 2），需加 `--allow-extensions` 或 `--profile open`。`optimize_textures.sh` 的 KTX2 模式同样需要 `--allow-extensions`。
+默认 `--profile cocos-3.8.8 --geometry cleanup --textures none`：仅无损清理、产出标准兼容 GLB。`quantize` / `meshopt` / `mixed` / `etc1s` / `uastc` 会引入扩展，在默认 profile 下被拒绝（exit 2），需加 `--allow-extensions` 或 `--profile open`（`open` 等价于放行扩展，`--report-dir` 报告改按 `--profile none` 输出）。`optimize_geometry.sh`、`optimize_textures.sh`、`generate_lod.py` 的扩展模式同样需要 `--allow-extensions`。
+
+默认 profile 还会检查输入与输出：输入本身带 `KHR_texture_basisu` / `KHR_mesh_quantization` / `EXT_meshopt_compression` 等 Cocos 3.8.8 不兼容扩展时，各脚本在改动前以 exit 2 停止并提示先跑 `normalize_glb.sh`（或显式 `--allow-extensions`）；standard 产物写出后再按 `cocos-3.8.8` profile 复核，不通过则 exit 1 并保留产物供诊断。
 
 ## 使用示例（详细）
 
@@ -305,7 +307,8 @@ python gltf/inspect_glb.py "$OUT/tank.glb" --output "$REP/tank_glb_before.json"
 
 - `--` 之后才是脚本参数；路径建议用绝对路径，`//` 表示相对 `.blend` 所在目录。
 - 先看三份检查报告中的 warnings，只修明确问题：非流形、缺 UV、贴图缺失、材质异常。
-- `blender/lod_generator.py --profile config/lod_profiles.json --category hero` 使用 `hero` 比例 `0.82 / 0.58 / 0.32`，生成 `Tank_LOD1..3` 副本（不删除源对象）；`--apply` 可应用修改器，`--selected-only` 只处理选中对象。
+- `blender/lod_generator.py --profile config/lod_profiles.json --category hero` 使用 `hero` 比例 `0.82 / 0.58 / 0.32`，生成 `Tank_LOD1..3` 副本（不删除源对象）；`--apply` 可应用修改器（默认保留实时修改器），`--selected-only` 只处理选中对象。报告里的 `vertices` / `polygons` 取自已求值网格（减面后数量，与是否 `--apply` 无关），另附 `source_vertices` / `source_polygons` 记录源网格面数。
+- `blender/glb_exporter.py` 默认应用修改器（`--apply-modifiers`）；网格带形态键等需要保留实时修改器时加 `--no-apply-modifiers`，导出报告会记录 `apply_modifiers`。
 - `blender/texture_baker.py` 的 `--map` 支持 `DIFFUSE` / `NORMAL` / `AO`，默认 `NORMAL`；低模对象名以 `_LP` 结尾，高模为同名 `_HP` 或 `_HP_*`。烘焙产物输出到 `--output-dir`，不覆盖源贴图。
 - 导出后用 `inspect_glb.py` / `validate_glb.sh` 验证；默认清理之外的有损/扩展选项先不要加，确定 Cocos 支持后再用。
 
@@ -402,15 +405,15 @@ mkdir -p "$OUT" "$REP"
 
 ```bash
 # 1) 量化 + EXT_meshopt_compression（体积更小）
-./gltf/optimize_geometry.sh "$IN" "$OUT/tank_meshopt.glb" --mode meshopt
+./gltf/optimize_geometry.sh "$IN" "$OUT/tank_meshopt.glb" --mode meshopt --allow-extensions
 
 # 2) 仅 KHR_mesh_quantization
-./gltf/optimize_geometry.sh "$IN" "$OUT/tank_quant.glb" --mode quantize
+./gltf/optimize_geometry.sh "$IN" "$OUT/tank_quant.glb" --mode quantize --allow-extensions
 
 # 3) 几何 + 简化（gltfpack：-si 为三角形比例，-se 默认 0.01 网格尺寸比例）
 ./gltf/optimize_geometry.sh "$IN" "$OUT/tank_simplified.glb" \
   --mode meshopt --simplify 0.5 --max-error 0.01 --lock-border \
-  --report "$REP/tank_geometry.json"
+  --report "$REP/tank_geometry.json" --allow-extensions
 
 # 4) 统一入口必须显式放行扩展
 ./gltf/optimize_glb.sh "$IN" "$OUT/tank_meshopt2.glb" --geometry meshopt --allow-extensions
@@ -419,6 +422,7 @@ mkdir -p "$OUT" "$REP"
 要点：
 
 - 核心命令：standard = `gltf-transform [weld] [simplify --ratio --error --lock-border true] reorder --target performance`；高级 = `gltfpack -i IN -o OUT -kn -km -ke [-cc] [-si RATIO -se MAX_ERROR] [-slb]`。
+- `optimize_geometry.sh --mode quantize|meshopt` 未带 `--allow-extensions` 时直接 exit 2（不会调用 gltfpack）；默认 profile 下输入含不兼容扩展也会在改动前 exit 2，standard 产物写出后按 `cocos-3.8.8` profile 复核。
 - `--mode meshopt` 引入 `KHR_mesh_quantization` + `EXT_meshopt_compression`；`--mode quantize` 只引入 `KHR_mesh_quantization`。两者都会写入 `extensionsRequired`。**Cocos Creator 3.8.8 实测**：仅 `KHR_mesh_quantization` 会告警"未支持的 GLTF 扩展"；`EXT_meshopt_compression` 导致整个 GLB 导入失败（`Start offset ... outside the bounds of the bufferRange`）。**不要将这两种产物交付给 Cocos Creator 3.8.x**；其他运行时须先实测。
 - `gltfpack` 可能把网格拆到一个新的未命名子节点下；命名节点、命名材质和 `extras` 会通过 `-kn -km -ke` 保留。检查 `inspect_glb.py` 的节点数、命名空节点和实例化候选。
 - `--simplify` 在 `optimize_glb.sh` 中需 `--geometry standard|quantize|meshopt`，不能与 `cleanup` 同用；不要对 hero 资产盲目简化。需要“无新增扩展的简化副本”时也可用示例 5 的 `generate_lod.py`。
@@ -503,8 +507,8 @@ python gltf/generate_lod.py "$IN" --category hero --output-dir "$OUT"
 python gltf/generate_lod.py "$IN" --ratios 0.5,0.25,0.1 \
   --output-dir "$OUT" --report "$REP/tank_custom_lod.json"
 
-# 3) 可选：带量化 / Meshopt（会引入扩展，默认 -noq 不引入扩展）
-python gltf/generate_lod.py "$IN" --category building --output-dir "$OUT" --meshopt --force
+# 3) 可选：带量化 / Meshopt（会引入扩展，需显式 --allow-extensions；默认 -noq 不引入扩展）
+python gltf/generate_lod.py "$IN" --category building --output-dir "$OUT" --meshopt --allow-extensions --force
 
 # 4) 校验每个 LOD 文件
 for f in "$OUT"/tank_lod*.glb; do
@@ -516,7 +520,7 @@ done
 
 - 生成 `<stem>_lod1.glb`、`_lod2.glb`……（小写）；默认报告为 `reports/<stem>_glb_lod_report.json`。
 - 报告中包含每个 LOD 的三角面数/比例、顶点数/比例、文件大小/比例、Draw Call 估算和 `extensionsRequired`，以及 `warning` 字段说明局限。
-- 默认参数：`-noq -kn -km -ke`，`--max-error 0.01`，可选 `--lock-border`（等价 `-slb`）、`--quantize`、`--meshopt`。
+- 默认参数：`-noq -kn -km -ke`，`--max-error 0.01`，可选 `--lock-border`（等价 `-slb`）、`--quantize`、`--meshopt`。`--quantize` / `--meshopt` 未带 `--allow-extensions` 时 exit 2；默认先按 `cocos-3.8.8` profile 检查输入（不兼容则提示先 `normalize_glb.sh`），每个 LOD 输出也按同 profile 复核，失败则删除该产物并 exit 1。报告 `settings` 记录 `compatibilityProfile` / `allowExtensions`。
 - 局限：整文件统一比例、不保留自定义 LOD 切换配置、不按资产语义区分细节；hero 资产或需要 `Tank_LOD1` 对象级 LOD 时，使用 Blender 路线的 `blender/lod_generator.py`。
 - `config/lod_profiles.json` 里的 `cocos_3_8_8` / `cocos_budget` 是元数据块，不能作为 `--category`（会报错并列出可用比例类别）。
 
@@ -571,6 +575,9 @@ python gltf/inspect_glb.py "$WORK/tank_from_blender.glb" --output "$REP/tank_rou
 | `input and output are the same file` | 试图原地覆盖源 GLB | 输出到新路径；脚本一律拒绝原地修改 |
 | `ERROR: --simplify requires --geometry standard (extension-free) or quantize/meshopt` | 简化需显式选择几何模式 | 改用 `--geometry standard / quantize / meshopt`，或用 `generate_lod.py` 生成近似 LOD |
 | `ERROR: profile cocos-3.8.8 forbids extension-adding outputs ...` | 默认 profile 拒绝引入扩展的模式（quantize/meshopt/KTX2） | 用 standard 模式；或确认运行时支持后加 `--allow-extensions`（或 `--profile open`） |
+| `ERROR: --mode quantize adds KHR_mesh_quantization ...` / `ERROR: --quantize adds ...` / `--meshopt adds ...` | `optimize_geometry.sh` / `generate_lod.py` 默认 profile 拒绝扩展模式 | 改用 standard 或默认 LOD；确认运行时支持后加 `--allow-extensions` |
+| `ERROR: input GLB is not Cocos Creator 3.8.8 compatible` | 输入含不支持的扩展（KTX2/量化/meshopt）或非 PNG/JPEG 图片 | 先跑 `./gltf/normalize_glb.sh <in.glb> <fixed.glb>`，或确认扩展有意保留后加 `--allow-extensions`（`optimize_glb.sh` 也可用 `--profile open`） |
+| `ERROR: output GLB fails the cocos-3.8.8 profile check` | standard 产物写出后复核未通过（产物已保留供诊断） | 先 normalize 输入再重跑，或确认无需扩展后用 standard 模式 |
 | `RESULT: glTF spec validation reported errors` | GLB 本身或优化产物不符合 glTF 2.0 | 查看校验详情，回到上一步产物或更保守的参数后重试 |
 | `PROFILE RESULT: cocos-3.8.8 FAILED` / `RESULT: profile check (cocos-3.8.8) FAILED` | GLB 含不兼容扩展（KTX2/meshopt/量化）或非 PNG/JPEG 图片 | 用 `normalize_glb.sh` 转回标准 GLB，或改用 standard 产物 |
 | `ERROR: EXT_meshopt_compression cannot be undone by gltf-transform` | normalize 无法反解 meshopt | 从 `.blend` 源或 meshopt 之前的原始 GLB 重新导出 |

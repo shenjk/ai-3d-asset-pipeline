@@ -12,6 +12,7 @@ Usage:
   python gltf/generate_lod.py tank.glb --category hero
   python gltf/generate_lod.py tank.glb --ratios 0.5,0.25
   python gltf/generate_lod.py tank.glb --category building --output-dir lod --force
+  python gltf/generate_lod.py tank.glb --category building --output-dir lod --meshopt --allow-extensions
 """
 import argparse
 import json
@@ -54,12 +55,22 @@ def main(argv=None):
     p.add_argument("--output-dir", default="", help="output directory (default: same directory as input)")
     p.add_argument("--max-error", type=float, default=0.01, help="simplification error limit, fraction of mesh extent (default 0.01)")
     p.add_argument("--lock-border", action="store_true", help="lock topological borders (gltfpack -slb)")
-    p.add_argument("--quantize", action="store_true", help="allow KHR_mesh_quantization (default output has no new extensions)")
-    p.add_argument("--meshopt", action="store_true", help="compress with EXT_meshopt_compression (implies quantization)")
+    p.add_argument("--quantize", action="store_true", help="allow KHR_mesh_quantization (blocked by the default cocos-3.8.8 profile without --allow-extensions)")
+    p.add_argument("--meshopt", action="store_true", help="compress with EXT_meshopt_compression (implies quantization; blocked by the default profile)")
+    p.add_argument("--allow-extensions", action="store_true",
+                   help="permit --quantize/--meshopt and skip the cocos-3.8.8 input/output profile checks")
     p.add_argument("--report", default="", help="JSON report path (default: reports/<stem>_glb_lod_report.json)")
     p.add_argument("--force", action="store_true", help="overwrite existing LOD files")
     p.add_argument("--quiet", action="store_true", help="suppress per-LOD progress and summary")
     args = p.parse_args(argv)
+    allow_ext = bool(args.allow_extensions)
+    if (args.quantize or args.meshopt) and not allow_ext:
+        flag = "--meshopt" if args.meshopt else "--quantize"
+        exts = ("KHR_mesh_quantization + EXT_meshopt_compression" if args.meshopt
+                else "KHR_mesh_quantization")
+        print("ERROR: %s adds %s, which Cocos Creator 3.8.8 does not support (verified 2026-12-25)." % (flag, exts), file=sys.stderr)
+        print("       Drop %s for an extension-free LOD, or re-run with --allow-extensions only if the target runtime supports it." % flag, file=sys.stderr)
+        return 2
 
     if not os.path.isfile(args.input):
         print("ERROR: input not found: %s" % args.input, file=sys.stderr)
@@ -93,9 +104,14 @@ def main(argv=None):
     os.makedirs(out_dir, exist_ok=True)
 
     try:
-        baseline = inspect_glb.analyze(in_abs)
+        baseline = inspect_glb.analyze(in_abs, profile=None if allow_ext else "cocos-3.8.8")
     except Exception as exc:
         print("ERROR: cannot inspect input GLB: %s" % exc, file=sys.stderr)
+        return 2
+    compat = baseline.get("compatibility")
+    if compat and not compat["ok"]:
+        print("ERROR: input GLB is not Cocos Creator 3.8.8 compatible: %s" % "; ".join(compat["issues"]), file=sys.stderr)
+        print("       Run ./gltf/normalize_glb.sh on the input first, or pass --allow-extensions.", file=sys.stderr)
         return 2
     base_tris = baseline["geometry"]["instancedTriangles"]
     base_vertices = baseline["geometry"]["instancedVertices"]
@@ -128,7 +144,18 @@ def main(argv=None):
                 os.remove(tmp_path)
             continue
         os.replace(tmp_path, out_path)
-        rep = inspect_glb.analyze(out_path)
+        rep = inspect_glb.analyze(out_path, profile=None if allow_ext else "cocos-3.8.8")
+        out_compat = rep.get("compatibility")
+        if out_compat and not out_compat["ok"]:
+            failed = True
+            msg = "; ".join(out_compat["issues"])
+            lods.append({"lod": i, "ratio": ratio, "output": out_path, "error": "fails cocos-3.8.8 profile: " + msg})
+            print("ERROR: %s fails the cocos-3.8.8 profile check: %s" % (out_path, msg), file=sys.stderr)
+            try:
+                os.remove(out_path)
+            except OSError:
+                pass
+            continue
         tris = rep["geometry"]["instancedTriangles"]
         verts = rep["geometry"]["instancedVertices"]
         entry = {
@@ -163,6 +190,8 @@ def main(argv=None):
             "ratios": ratios,
             "maxError": args.max_error,
             "lockBorder": bool(args.lock_border),
+            "compatibilityProfile": "open" if allow_ext else "cocos-3.8.8",
+            "allowExtensions": allow_ext,
             "quantize": bool(args.quantize or args.meshopt),
             "meshopt": bool(args.meshopt),
             "preserve": ["named nodes (-kn)", "named materials (-km)", "extras (-ke)"],

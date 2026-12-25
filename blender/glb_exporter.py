@@ -8,7 +8,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--output", default="//exports/scene.glb")
     p.add_argument("--selected-only", action="store_true")
-    p.add_argument("--apply-modifiers", action="store_true", default=True)
+    p.add_argument("--apply-modifiers", action=argparse.BooleanOptionalAction, default=True,
+                   help="Apply modifiers on export (default; use --no-apply-modifiers to keep them live, e.g. with shape keys)")
     p.add_argument("--export-animations", action="store_true")
     p.add_argument("--export-cameras-lights", action="store_true")
     args = p.parse_args(script_args())
@@ -27,7 +28,8 @@ def main():
     write_json("//reports/glb_export_report.json", {
         "output": output, "exists": os.path.exists(output),
         "bytes": os.path.getsize(output) if os.path.exists(output) else None,
-        "selected_only": args.selected_only
+        "selected_only": args.selected_only,
+        "apply_modifiers": args.apply_modifiers
     })
     print("GLB exported:", output)
 
