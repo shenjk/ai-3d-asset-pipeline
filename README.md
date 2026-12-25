@@ -65,6 +65,99 @@ ai-3d-asset-pipeline/
 - KTX2 贴图路径要求 `ktx` CLI ≥ 4.4（`gltf-transform` 4.5.x 内部调用 `ktx create`）。
 - Cocos Creator 3.8.4+；实际 GLB / glTF 扩展支持必须在项目目标版本验证。
 
+## 安装为 Skill
+
+仓库根目录的 `SKILL.md` 即 Skill 入口，**仓库本身就是一个 Skill 包**。安装方式就是把仓库放到 Agent 的 skills 目录，并保证路径形如 `<skills目录>/ai-3d-asset-pipeline/SKILL.md`。
+
+### 方式一：用户级安装（推荐，所有项目可用）
+
+安装到 WorkBuddy 用户级技能目录 `~/.workbuddy/skills/`：
+
+macOS / Linux（bash/zsh）：
+
+```bash
+mkdir -p ~/.workbuddy/skills
+git clone https://github.com/shenjk/ai-3d-asset-pipeline.git ~/.workbuddy/skills/ai-3d-asset-pipeline
+```
+
+Windows（PowerShell）：
+
+```powershell
+New-Item -ItemType Directory -Force "$env:USERPROFILE\.workbuddy\skills" | Out-Null
+git clone https://github.com/shenjk/ai-3d-asset-pipeline.git "$env:USERPROFILE\.workbuddy\skills\ai-3d-asset-pipeline"
+```
+
+Windows（Git Bash）：与 macOS/Linux 命令相同，`~` 会展开到用户目录：
+
+```bash
+mkdir -p ~/.workbuddy/skills
+git clone https://github.com/shenjk/ai-3d-asset-pipeline.git ~/.workbuddy/skills/ai-3d-asset-pipeline
+```
+
+### 方式二：项目级安装（只在当前项目生效）
+
+适合把技能固定在某个游戏工程里，随项目走：
+
+```bash
+mkdir -p "<项目根>/.workbuddy/skills"
+git clone https://github.com/shenjk/ai-3d-asset-pipeline.git "<项目根>/.workbuddy/skills/ai-3d-asset-pipeline"
+```
+
+说明：本仓库自身的 `.gitignore` 忽略了 `.workbuddy/`。如果把技能装在别的项目里并希望团队共享，需要确认该项目的 `.gitignore` 没有忽略 `.workbuddy/skills/`。
+
+### 方式三：使用已有本地仓库（开发/修改 Skill 时）
+
+不想重复 clone 时，用符号链接把本地仓库挂到 skills 目录：
+
+macOS / Linux：
+
+```bash
+ln -s /path/to/ai-3d-asset-pipeline ~/.workbuddy/skills/ai-3d-asset-pipeline
+```
+
+Windows（PowerShell，需管理员或已开启开发者模式）：
+
+```powershell
+New-Item -ItemType SymbolicLink -Path "$env:USERPROFILE\.workbuddy\skills\ai-3d-asset-pipeline" -Target "E:\projects\ai-3d-asset-pipeline"
+```
+
+若无法创建符号链接，直接复制整个仓库目录到 `~/.workbuddy/skills/ai-3d-asset-pipeline`（每次改完 Skill 需重新复制）。
+
+### 验证安装
+
+```bash
+# 确认入口文件存在（Windows Git Bash 把 ~ 换成 /c/Users/<用户名>）
+ls ~/.workbuddy/skills/ai-3d-asset-pipeline/SKILL.md
+```
+
+然后在 WorkBuddy 新开一个会话：
+
+- 输入 `@ai-3d-asset-pipeline`，应出现技能补全；
+- 或直接用自然语言描述任务（如“用 ai-3d-asset-pipeline 分析 tank.glb”），Agent 会按 `SKILL.md` 的约束执行。
+
+若未出现：检查 `SKILL.md` 是否**直接位于** `ai-3d-asset-pipeline/` 根目录（不要多套一层目录），并确认技能在设置中处于启用状态。
+
+### 更新 Skill
+
+```bash
+git -C ~/.workbuddy/skills/ai-3d-asset-pipeline pull --ff-only
+```
+
+### 安装脚本依赖
+
+Skill 只提供流程和脚本；实际执行依赖本机工具，按需安装：
+
+```bash
+python --version            # 3.8+；inspect_glb.py / generate_lod.py 仅用标准库
+blender --version           # 4.x；Blender 生产路线与深度优化需要
+gltf-transform --version    # 可选：npm install -g @gltf-transform/cli（实测 4.5.1）
+ktx --version               # 可选：KTX-Software >= 4.4（gltf-transform 纹理编码依赖）
+gltfpack -h                 # 可选：meshoptimizer 官方 release 的原生 gltfpack
+```
+
+- `gltfpack` 请使用 meshoptimizer release 的原生二进制；npm 上的 gltfpack 不支持 BasisU/KTX2。
+- `gltf/compress_ktx2.sh` 支持 `ktx`（4.3+ 且含 `create`）与旧版 `toktx`（4.x）；5.x 差异见 `gltf/KTX_CLI_COMPAT.md`。
+
 ## 快速开始（Blender 源文件路线）
 
 在项目根目录运行：
@@ -119,6 +212,336 @@ python gltf/generate_lod.py tank.glb --category hero
 组合入口：`./gltf/optimize_glb.sh <in.glb> <out.glb> [--geometry cleanup|none|quantize|meshopt] [--textures none|mixed|etc1s|uastc] ...`。
 默认值为 `--geometry cleanup --textures none`，即仅做无损清理、产出标准兼容 GLB。需要扩展支持时才显式启用 `quantize` / `meshopt` / `mixed`。
 
+## 使用示例（详细）
+
+### 前置约定
+
+- 以下命令均假设当前目录是 Skill 仓库根目录；如果 Skill 安装在其他位置：
+
+  ```bash
+  # Windows Git Bash
+  export SKILL_DIR="/c/Users/<用户名>/.workbuddy/skills/ai-3d-asset-pipeline"
+  # macOS / Linux
+  # export SKILL_DIR="$HOME/.workbuddy/skills/ai-3d-asset-pipeline"
+  cd "$SKILL_DIR"
+  ```
+
+- `.sh` 脚本需要 bash（Windows 使用 Git Bash 或 WSL）；`.py` 使用 Python 3.8+。
+- 示例假设：源资产在 `E:/projects/tank-game/assets-src/`，GLB 在 `E:/models/`，输出放在独立目录；所有脚本都拒绝覆盖输入文件。
+- 输出文件已存在时脚本会报错退出，确认可覆盖后加 `--force`。
+
+### 示例 0：用自然语言让 Agent 执行（推荐）
+
+安装 Skill 后，可以直接把任务交给 Agent，由它按 `SKILL.md` 的准则调用脚本、生成报告并做验收提醒。以下提示词可直接复制修改：
+
+**0.1 只读分析（不改文件）**
+
+> 用 `@ai-3d-asset-pipeline` 分析 `E:/models/tank.glb`，只做只读检查，不要修改任何文件。把 JSON 报告写到 `E:/models/reports/tank_before.json`，并汇总：Draw Call 估算、实例化三角面、材质/贴图数量、贴图显存估算、命名空节点、实例化候选、`extensionsRequired` 和所有 warnings。如果缺少分析工具请直接说明。
+
+**0.2 安全清理（默认模式）**
+
+> 用 `@ai-3d-asset-pipeline` 对 `E:/models/tank.glb` 做默认快速清理，输出 `E:/models/out/tank_clean.glb`，禁止覆盖原文件。要求：清理前生成 `E:/models/reports/tank_before.json`，清理后生成 `tank_after.json`，运行 `validate_glb.sh`；最后对比前后文件大小、节点数、材质/贴图数量、命名空节点和扩展列表，若命名空节点丢失或 `extensionsRequired` 非空必须报告。
+
+**0.3 生成扩展优化版（几何 + 纹理）**
+
+> 用 `@ai-3d-asset-pipeline` 为 `E:/models/tank.glb` 生成扩展优化版 `E:/models/out/tank_opt.glb`：几何用 `meshopt`（不要 `--simplify`，保留炮塔/炮口等命名空节点），纹理用 `mixed` 模式并 `--max-size 1024`。不要覆盖原文件。完成后运行 `validate_glb.sh` 和 `inspect_glb.py`，报告引入的 `extensionsRequired`，并提醒我在 Cocos Creator 3.8.4 与真机验证转码和兼容性。
+
+**0.4 无 Blender 近似 LOD**
+
+> 用 `@ai-3d-asset-pipeline` 的免 Blender LOD 流程，为 `E:/models/tank.glb` 按 `hero` 类别生成 LOD，输出到 `E:/models/out/lod/`，报告写到 `E:/models/reports/tank_lod.json`。先检查 `gltfpack` 是否可用；完成后列出每个 LOD 的三角面比例、文件大小比例和扩展列表，并说明该流程不做对象级 LOD 的局限。
+
+**0.5 判断是否需要进入 Blender**
+
+> 用 `@ai-3d-asset-pipeline` 评估 `E:/models/tank.glb`：先只读分析，列出哪些问题/优化必须进入 Blender（如 UV 重展、法线烘焙、对象级 LOD、PBR 材质重建），给出保留原文件的导入/导出顺序和往返差异检查清单，不要直接修改原文件。
+
+### 示例 1：Blender 源文件 → 检查 → LOD → 烘焙 → 导出 → 清理
+
+适用于新模型生产。假设 `E:/projects/tank-game/assets-src/tank.blend` 已保存并锁定原件。
+
+```bash
+cd "E:/projects/ai-3d-asset-pipeline"   # 或 cd "$SKILL_DIR"
+SRC="E:/projects/tank-game/assets-src"
+OUT="E:/projects/tank-game/assets-out"
+REP="E:/projects/tank-game/reports"
+mkdir -p "$OUT" "$REP"
+
+# 1) 基线检查（只读）
+blender -b "$SRC/tank.blend" --python blender/mesh_analyzer.py --   --output "$REP/tank_mesh_report.json"
+blender -b "$SRC/tank.blend" --python blender/material_checker.py -- --output "$REP/tank_material_report.json"
+blender -b "$SRC/tank.blend" --python blender/uv_checker.py --       --output "$REP/tank_uv_report.json"
+
+# 2) 按 hero 类别生成 LOD 副本（不删除原模型；默认保留 Decimate 修改器）
+blender -b "$SRC/tank.blend" --python blender/lod_generator.py -- \
+  --profile config/lod_profiles.json --category hero \
+  --output "$REP/tank_lod_report.json"
+
+# 3) 高模烘焙到低模（需场景中命名 Tank_LP 与 Tank_HP / Tank_HP_*）
+#    先用 NORMAL，确认无误后再单独跑 DIFFUSE / AO
+blender -b "$SRC/tank.blend" --python blender/texture_baker.py -- \
+  --map NORMAL --resolution 2048 --output-dir "$SRC/baked"
+
+# 4) 导出 GLB 到新路径
+blender -b "$SRC/tank.blend" --python blender/glb_exporter.py -- \
+  --output "$OUT/tank.glb"
+
+# 5) 对导出 GLB 做结构检查与规范校验
+python gltf/inspect_glb.py "$OUT/tank.glb" --output "$REP/tank_glb_before.json"
+./gltf/validate_glb.sh "$OUT/tank.glb"
+
+# 6) 可选：无损清理（不新增扩展，产出标准兼容 GLB）
+./gltf/optimize_glb.sh "$OUT/tank.glb" "$OUT/tank_clean.glb" --report-dir "$REP"
+```
+
+要点：
+
+- `--` 之后才是脚本参数；路径建议用绝对路径，`//` 表示相对 `.blend` 所在目录。
+- 先看三份检查报告中的 warnings，只修明确问题：非流形、缺 UV、贴图缺失、材质异常。
+- `blender/lod_generator.py --profile config/lod_profiles.json --category hero` 使用 `hero` 比例 `0.82 / 0.58 / 0.32`，生成 `Tank_LOD1..3` 副本（不删除源对象）；`--apply` 可应用修改器，`--selected-only` 只处理选中对象。
+- `blender/texture_baker.py` 的 `--map` 支持 `DIFFUSE` / `NORMAL` / `AO`，默认 `NORMAL`；低模对象名以 `_LP` 结尾，高模为同名 `_HP` 或 `_HP_*`。烘焙产物输出到 `--output-dir`，不覆盖源贴图。
+- 导出后用 `inspect_glb.py` / `validate_glb.sh` 验证；默认清理之外的有损/扩展选项先不要加，确定 Cocos 支持后再用。
+
+`config/lod_profiles.json` 默认比例：
+
+| 类别 | LOD 比例（源 → 依次） |
+|---|---|
+| `hero`（坦克/主角车辆） | `0.82 / 0.58 / 0.32` |
+| `building`（建筑/掩体） | `0.72 / 0.48 / 0.25` |
+| `environment`（岩石/树木/地形） | `0.68 / 0.42 / 0.20` |
+| `debris`（碎石/小道具） | `0.50 / 0.25 / 0.10` |
+
+### 示例 2：现成 GLB 快速清理（无 Blender，最安全）
+
+适用于下载或 AI 生成的 GLB，只清理未引用的材质/网格/贴图/访问器并去重，**不新增扩展、不改变几何和贴图**。
+
+```bash
+cd "E:/projects/ai-3d-asset-pipeline"
+IN="E:/models/tank.glb"
+OUT="E:/models/out"
+REP="E:/models/reports"
+mkdir -p "$OUT" "$REP"
+
+# 1) 清理前基线
+python gltf/inspect_glb.py "$IN" --output "$REP/tank_before.json"
+
+# 2) 默认清理：prune --keep-leaves true --keep-solid-textures true → dedup
+./gltf/optimize_glb.sh "$IN" "$OUT/tank_clean.glb" --report-dir "$REP"
+
+# 3) 规范校验（并再生成一份结构报告）
+./gltf/validate_glb.sh "$OUT/tank_clean.glb" --report "$REP/tank_after.json"
+```
+
+实际执行的核心命令：
+
+```bash
+gltf-transform prune tank.glb tank_clean.pruned.glb --keep-leaves true --keep-solid-textures true
+gltf-transform dedup tank_clean.pruned.glb tank_clean.glb
+```
+
+验证前后变化（把路径换成本次输出）：
+
+```bash
+python - <<'PY'
+import json
+
+base = "E:/models/reports/tank"
+for tag in ("before", "after"):
+    with open(f"{base}_{tag}.json", encoding="utf-8") as f:
+        d = json.load(f)
+    print(tag,
+          "bytes=", d["fileBytes"],
+          "nodes=", d["counts"]["nodes"],
+          "materials=", d["counts"]["materials"],
+          "images=", d["counts"]["images"],
+          "drawCalls~", d["geometry"]["drawCallsEstimate"],
+          "requiredExt=", d["extensions"]["required"],
+          "namedEmpty=", d["hierarchy"]["namedEmptyNodes"])
+PY
+```
+
+验收要点：
+
+- `RESULT: glTF spec validation passed.`（若机器上没有 `gltf-transform` / `gltf_validator`，只会显示结构检查并提示未做规范校验）。
+- `requiredExt` 保持为空或与清理前一致；`namedEmpty` 中应保留 `TurretPivot` 等炮塔/炮口/挂点空节点。
+- 如果未引用资源已清空，`materials/images/accessors` 数量应下降，但三角面数不变。
+- 同一输出路径再次运行会报 `output exists ... (use --force to overwrite)`，这是防误覆盖保护。
+
+### 示例 3：几何量化 / Meshopt 压缩 / 可选减面
+
+适用于需要减小顶点数据和文件体积，且目标运行时确认支持对应扩展时。
+
+```bash
+cd "E:/projects/ai-3d-asset-pipeline"
+IN="E:/models/tank.glb"
+OUT="E:/models/out"
+REP="E:/models/reports"
+mkdir -p "$OUT" "$REP"
+
+# 1) 量化 + EXT_meshopt_compression（体积更小，需要运行时支持）
+./gltf/optimize_geometry.sh "$IN" "$OUT/tank_meshopt.glb"
+
+# 2) 仅 KHR_mesh_quantization（不引入 meshopt 扩展）
+./gltf/optimize_geometry.sh "$IN" "$OUT/tank_quant.glb" --mode quantize
+
+# 3) 几何 + 简化（有损；建议锁边界，先看轮廓）
+./gltf/optimize_geometry.sh "$IN" "$OUT/tank_simplified.glb" \
+  --mode meshopt --simplify 0.5 --max-error 0.01 --lock-border \
+  --report "$REP/tank_geometry.json"
+
+# 4) 或通过统一入口：等价于 optimize_geometry + 清理/纹理组合
+./gltf/optimize_glb.sh "$IN" "$OUT/tank_meshopt2.glb" --geometry meshopt
+
+# 5) 校验 + 前后报告对比
+./gltf/validate_glb.sh "$OUT/tank_meshopt.glb" --report "$REP/tank_meshopt_after.json"
+python gltf/inspect_glb.py "$OUT/tank_meshopt.glb"
+```
+
+要点：
+
+- 核心命令：`gltfpack -i IN -o OUT -kn -km -ke [-cc] [-si RATIO -se MAX_ERROR] [-slb]`。
+- `--mode meshopt` 引入 `KHR_mesh_quantization` + `EXT_meshopt_compression`；`--mode quantize` 只引入 `KHR_mesh_quantization`。两者都会写入 `extensionsRequired`，务必在 Cocos Creator 3.8.4 与真机验证。
+- `gltfpack` 可能把网格拆到一个新的未命名子节点下；命名节点、命名材质和 `extras` 会通过 `-kn -km -ke` 保留。检查 `inspect_glb.py` 的节点数、命名空节点和实例化候选。
+- `--simplify` 仅支持 `--geometry quantize|meshopt`，不能与 `cleanup` 同用；不要对 hero 资产盲目简化。需要“无新增扩展的简化副本”时用示例 5 的 `generate_lod.py`。
+- 简化前检查炮管、履带、天线等细长件是否断裂；`--lock-border` 可减少开放边界裂缝。
+
+### 示例 4：贴图降分辨率 + KTX2（ETC1S / UASTC）
+
+适用于需要减小贴图磁盘体积、并在运行时支持 `KHR_texture_basisu` 时。先确认工具版本：
+
+```bash
+gltf-transform --version    # 需要能正常执行的 @gltf-transform/cli（实测 4.5.1）
+ktx --version               # 需要 KTX-Software >= 4.4；只有旧版 toktx 不够
+```
+
+```bash
+cd "E:/projects/ai-3d-asset-pipeline"
+IN="E:/models/tank.glb"
+OUT="E:/models/out"
+REP="E:/models/reports"
+mkdir -p "$OUT" "$REP"
+
+# 1) 默认 mixed + 最长边 1024（normal/ORM 槽 → UASTC，其余 → ETC1S）
+./gltf/optimize_textures.sh "$IN" "$OUT/tank_ktx2.glb" --max-size 1024
+
+# 2) 单编码器：全部 UASTC（质量优先）或全部 ETC1S（体积优先）
+./gltf/optimize_textures.sh "$IN" "$OUT/tank_all_uastc.glb" --mode uastc
+./gltf/optimize_textures.sh "$IN" "$OUT/tank_all_etc1s.glb" --mode etc1s --max-size 2048
+
+# 3) 只处理部分贴图：按名称/URI 用 --pattern；单编码模式下还可按槽位 --slots
+./gltf/optimize_textures.sh "$IN" "$OUT/tank_color_ktx2.glb" \
+  --mode etc1s --pattern '*color*' --slots baseColorTexture
+
+# 4) 统一入口等价写法
+./gltf/optimize_glb.sh "$IN" "$OUT/tank_ktx2_2.glb" \
+  --textures mixed --max-size 1024 --quality 255 --clevel 5 --uastc-level 3 --zstd 18
+
+# 5) 校验与结构检查（看图像格式、维度、槽位与扩展）
+./gltf/validate_glb.sh "$OUT/tank_ktx2.glb" --report "$REP/tank_ktx2_after.json"
+python gltf/inspect_glb.py "$OUT/tank_ktx2.glb" --json | python -c "import sys,json; d=json.load(sys.stdin); print(d['extensions']); print([(i['name'], i['width'], i['height'], i['format'], i['slots']) for i in d['textures']['images']])"
+```
+
+脚本内部顺序：
+
+1. `gltf-transform resize --width N --height N`（仅缩放 PNG/JPEG，已有 KTX2 会跳过；`--max-size 0` 不缩放）
+2. `gltf-transform uastc --level 3 --zstd 18 --slots "{normalTexture,occlusionTexture,metallicRoughnessTexture}"`
+3. `gltf-transform etc1s --quality 255 --compression 5`（只处理仍是 PNG/JPEG 的贴图）
+
+要点与限制：
+
+- 输出会声明 `KHR_texture_basisu`；**运行时必须支持 KTX2/Basis 转码**，否则改用标准兼容 GLB。
+- `mixed` 模式的第二遍 `etc1s` 依赖 gltf-transform 自动跳过已是 KTX2 的贴图；不要在 `mixed` 下再手动传 `--slots` 限制第二遍。
+- `--pattern` 按贴图名/URI 的 glob 匹配；`--slots` 仅在 `etc1s` / `uastc` 单编码模式下生效。
+- KTX2 不会自动降低 GPU 显存；显存取决于 Cocos 运行时最终转码到的 GPU 压缩格式，仍需真机测量。
+- 保存原始 GLB；对有透明通道、法线细节或小尺寸文字的贴图，先对比压缩前后画质再决定是否降分辨率。
+
+### 示例 5：无 Blender 近似 LOD
+
+适用于只需快速得到多个简化副本的场景；它以整个文件为单位按比例简化，不创建对象级 LOD 组。
+
+```bash
+cd "E:/projects/ai-3d-asset-pipeline"
+IN="E:/models/tank.glb"
+OUT="E:/models/out/lod"
+REP="E:/models/reports"
+mkdir -p "$OUT" "$REP"
+
+# 1) 按 hero 类别读取 config/lod_profiles.json（0.82 / 0.58 / 0.32）
+python gltf/generate_lod.py "$IN" --category hero --output-dir "$OUT"
+
+# 2) 自定义比例（覆盖 --category）
+python gltf/generate_lod.py "$IN" --ratios 0.5,0.25,0.1 \
+  --output-dir "$OUT" --report "$REP/tank_custom_lod.json"
+
+# 3) 可选：带量化 / Meshopt（会引入扩展，默认 -noq 不引入扩展）
+python gltf/generate_lod.py "$IN" --category building --output-dir "$OUT" --meshopt --force
+
+# 4) 校验每个 LOD 文件
+for f in "$OUT"/tank_LOD*.glb; do
+  ./gltf/validate_glb.sh "$f" --report "$REP/$(basename "$f" .glb)_after.json"
+done
+```
+
+输出与报告：
+
+- 生成 `<stem>_LOD1.glb`、`_LOD2.glb`……；默认报告为 `reports/<stem>_glb_lod_report.json`。
+- 报告中包含每个 LOD 的三角面数/比例、顶点数/比例、文件大小/比例、Draw Call 估算和 `extensionsRequired`，以及 `warning` 字段说明局限。
+- 默认参数：`-noq -kn -km -ke`，`--max-error 0.01`，可选 `--lock-border`（等价 `-slb`）、`--quantize`、`--meshopt`。
+- 局限：整文件统一比例、不保留自定义 LOD 切换配置、不按资产语义区分细节；hero 资产或需要 `Tank_LOD1` 对象级 LOD 时，使用 Blender 路线的 `blender/lod_generator.py`。
+
+### 示例 6：深度优化（GLB → Blender → 检查/修复 → 重新导出）
+
+当需要 UV 重展、法线修复/重算、高低模烘焙、PBR 材质重建或对象级 LOD 时，进入 Blender。**原始 GLB 必须保留**，且 Blender 往返可能丢失或改写 `EXT_meshopt_compression`、`KHR_texture_basisu`、实例化、extras 或特殊节点结构。
+
+```bash
+cd "E:/projects/ai-3d-asset-pipeline"
+IN="E:/models/tank.glb"
+WORK="E:/models/work"
+REP="E:/models/reports"
+mkdir -p "$WORK" "$REP"
+
+# 1) 先把 GLB 导入 Blender 并另存 .blend（不覆盖原始 GLB）
+blender -b --python-expr "import bpy; bpy.ops.wm.read_factory_settings(use_empty=True); bpy.ops.import_scene.gltf(filepath='E:/models/tank.glb'); bpy.ops.wm.save_as_mainfile(filepath='E:/models/work/tank_import.blend')"
+
+# 2) 在导入后的 .blend 上检查（只读）
+blender -b "$WORK/tank_import.blend" --python blender/mesh_analyzer.py --    --output "$REP/tank_import_mesh.json"
+blender -b "$WORK/tank_import.blend" --python blender/material_checker.py -- --output "$REP/tank_import_material.json"
+blender -b "$WORK/tank_import.blend" --python blender/uv_checker.py --      --output "$REP/tank_import_uv.json"
+
+# 3) 人工/Agent 修复后，按需生成对象级 LOD（结果保存在 .blend 中，导出时包含）
+blender -b "$WORK/tank_import.blend" --python blender/lod_generator.py -- \
+  --profile config/lod_profiles.json --category hero --output "$REP/tank_import_lod.json"
+
+# 4) 重新导出 GLB 到新路径
+blender -b "$WORK/tank_import.blend" --python blender/glb_exporter.py -- \
+  --output "$WORK/tank_from_blender.glb"
+
+# 5) 对比原始 GLB 与 Blender 往返后的 GLB
+python gltf/inspect_glb.py "$IN" --output "$REP/tank_orig_inspect.json"
+python gltf/inspect_glb.py "$WORK/tank_from_blender.glb" --output "$REP/tank_roundtrip_inspect.json"
+./gltf/validate_glb.sh "$WORK/tank_from_blender.glb"
+```
+
+往返后必须核对：
+
+- 节点名称、层级、命名空节点是否保留（炮塔/炮口枢轴不能丢）；
+- 材质名与贴图槽（Base Color / Normal / ORM / Emissive）是否错位，贴图路径是否丢失；
+- UV 通道、法线方向、顶点色、骨骼/动画（如有）是否保留；
+- `extensionsUsed / extensionsRequired` 是否被改写，原扩展版 GLB 不要作为往返输入；先以标准兼容 GLB 为中间产物。
+
+### 示例 7：常见报错与处理
+
+| 报错/现象 | 原因 | 处理 |
+|---|---|---|
+| `ERROR: gltf-transform not found` | 未安装 CLI | `npm install -g @gltf-transform/cli`，重开终端确认 `gltf-transform --version` |
+| `ERROR: KTX-Software CLI 'ktx' not found` | 只装了旧版 `toktx` 或未加 PATH | 安装 KTX-Software ≥ 4.4 的 `ktx` 并加入 PATH |
+| `ERROR: gltfpack not found` | 未安装或只有不完整构建 | 下载 meshoptimizer release 的原生 `gltfpack` 并加入 PATH |
+| `output exists ... (use --force ...)` | 输出文件已存在 | 换输出名，或确认后加 `--force` |
+| `input and output are the same file` | 试图原地覆盖源 GLB | 输出到新路径；脚本一律拒绝原地修改 |
+| `ERROR: --simplify requires --geometry quantize or meshopt` | 简化只能走 gltfpack 路径 | 改用 `--geometry meshopt/quantize`，或用 `generate_lod.py` 生成近似 LOD |
+| `RESULT: glTF spec validation reported errors` | GLB 本身或优化产物不符合 glTF 2.0 | 查看校验详情，回到上一步产物或更保守的参数后重试 |
+| `WARN: no glTF spec validator found` | 机器上既无 `gltf-transform` 也无 `gltf_validator` | 安装其一；此时仅完成了结构检查 |
+| Windows PowerShell 无法执行 `./gltf/*.sh` | `.sh` 需要 bash | 改用 Git Bash / WSL；Blender 与 Python 命令可在任意 shell 执行 |
+| 脚本报 `Permission denied` | 可执行位丢失（Windows 检出常见） | 用 `bash gltf/optimize_glb.sh ...` 调用，或 `chmod +x gltf/*.sh` |
+
 ## 命令参数
 
 每个脚本均支持 `--help`。Blender 会把 `--` 之后的参数传给脚本：
@@ -167,3 +590,4 @@ blender -b scene.blend --python blender/mesh_analyzer.py -- --help
 - KTX2/Basis 文件不代表 GPU 显存必然降低；运行时必须转码到设备支持的 GPU 压缩格式。
 - Cocos Creator 对 `EXT_meshopt_compression`、`KHR_texture_basisu` 等扩展的导入和运行时支持须按实际版本验证。默认导出建议先使用兼容 GLB。
 - 体积变小不等于性能提升：合并 Mesh 可能破坏视锥剔除与实例化，需以 Cocos 真机实测为准。
+- `config/glb_optimization_profiles.json`、`config/quality_profiles.json`、`config/texture_profiles.json` 是参数参考/预算说明；目前仅 `config/lod_profiles.json` 被 `generate_lod.py` 直接读取，其余参数通过命令行显式传入。
