@@ -230,10 +230,10 @@ fi
 
 echo "Wrote $OUT"
 case "$GEOMETRY" in
-  meshopt) echo "NOTE: geometry uses EXT_meshopt_compression + KHR_mesh_quantization; verify Cocos/runtime support." ;;
-  quantize) echo "NOTE: geometry uses KHR_mesh_quantization; verify Cocos/runtime support." ;;
+  meshopt) echo "NOTE: geometry uses EXT_meshopt_compression + KHR_mesh_quantization. Cocos Creator 3.8.8 FAILS to import this GLB (verified 2026-12-25); use only with a runtime verified to support both." ;;
+  quantize) echo "NOTE: geometry uses KHR_mesh_quantization. Cocos Creator 3.8.8 reports it as unsupported (verified 2026-12-25); use only with a runtime verified to support it." ;;
 esac
 if [[ "$TEXTURES" != "none" ]]; then
-  echo "NOTE: textures use KHR_texture_basisu; verify KTX2 transcoding in the target runtime."
+  echo "NOTE: textures use KHR_texture_basisu. Cocos Creator 3.8.8 does NOT decode embedded KTX2 images (verified 2026-12-25); for Cocos use a standard PNG/JPEG GLB and let the engine compress textures at build time."
 fi
 echo "NEXT: run ./validate_glb.sh \"$OUT\" and compare with the baseline report."

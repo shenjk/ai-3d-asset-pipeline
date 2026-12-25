@@ -62,13 +62,14 @@
   },
   "cocos_guidance": {
     "default_output": "standard-compatible GLB (cleanup mode adds no extensions)",
+    "verified_cocos_3_8_8": "Tested 2026-12-25 in Cocos Creator 3.8.8: KHR_texture_basisu -> embedded images fail ('Unknown image type'), textures become placeholders; EXT_meshopt_compression -> whole GLB import fails; KHR_mesh_quantization -> unsupported warning; standalone .ktx2 imports only as generic cc.Asset. Only the extension-free standard GLB (PNG/JPEG) imports cleanly.",
     "advanced_outputs_require_runtime_validation": [
       "EXT_meshopt_compression",
       "KHR_mesh_quantization",
       "KHR_texture_basisu"
     ],
     "keep_objects_independent": "Do not flatten/join whole scenes by default; tanks, vehicles and destructible buildings stay separate nodes for culling and logic.",
-    "verify": "Import in Cocos Creator 3.8.4+, check hierarchy names, material slots, LOD switching and real-device GPU memory/load time."
+    "verify": "Import in Cocos Creator 3.8.4+ (3.8.8 tested), check hierarchy names, material slots, LOD switching and real-device GPU memory/load time. For Cocos 3.8.x deliver extension-free GLB only and use the engine's build-time texture compression."
   },
   "texture_policy": {
     "normal": "UASTC (transcode to target GPU format at runtime)",

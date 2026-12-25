@@ -127,9 +127,9 @@ mv -f "$TMP" "$OUT"
 
 echo "Wrote $OUT"
 if [[ "$MODE" == "meshopt" ]]; then
-  echo "NOTE: output requires KHR_mesh_quantization + EXT_meshopt_compression; verify Cocos/runtime support and run validate_glb.sh."
+  echo "NOTE: output requires KHR_mesh_quantization + EXT_meshopt_compression. Cocos Creator 3.8.8 FAILS to import this GLB (verified 2026-12-25); use only with a runtime verified to support both."
 else
-  echo "NOTE: output requires KHR_mesh_quantization; verify Cocos/runtime support and run validate_glb.sh."
+  echo "NOTE: output requires KHR_mesh_quantization. Cocos Creator 3.8.8 reports it as unsupported (verified 2026-12-25); use only with a runtime verified to support it."
 fi
 if [[ -n "$SIMPLIFY" ]]; then
   echo "NOTE: geometry was simplified (ratio $SIMPLIFY). Check silhouettes, thin parts (gun barrel, tracks, branches) and shading before use."

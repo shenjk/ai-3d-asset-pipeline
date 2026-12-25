@@ -135,6 +135,7 @@ v5.0.0-rc2 是预发布版（其遵循的 KTX 规范 Document Revision 5 尚未�
 1. **现状保持**：固定 KTX-Software 4.4.x（`ktx` 与 `toktx` 并存，脚本自动走 modern 的 `ktx create`；只有旧 `toktx` 时才走 legacy）。
 2. **并行试点**：CI 额外安装 5.0.0-rc2，用 `--modern`/默认 `ktx` 路径跑同一批贴图，对比体积、SSIM/PSNR（`--compare-ssim`）与 `ktx validate --gltf-basisu` 结果。
 3. **切换条件**：Cocos Creator 目标版本能导入生成的 KTX2、微信小游戏真机转码正常后，再统一升 v5，脚本无需改动（自动走 modern 路径）。
+   **2026-12-25 实测：Cocos Creator 3.8.8 不支持 `KHR_texture_basisu`**（内嵌 KTX2 解码报 `Unknown image type`，standalone `.ktx2` 仅导入为通用 `cc.Asset`，不是 `Texture2D`）。因此 KTX2 产物目前**不可交付给 Cocos 3.8.x**，仅供已确认支持 KTX2/Basis 转码的运行时使用；Cocos 目标的贴图压缩请使用引擎构建期纹理压缩（详见 `gltf/GLB_OPTIMIZATION.md` §2.5 与 `cocos/INTEGRATION.md`）。
 4. **回退**：`--legacy` 强制 `toktx`，或把 PATH 中的 `ktx` 移除即回退到 4.x `toktx` 路径。
 
 ## 实测记录（2026-12-25）
@@ -160,4 +161,4 @@ v5.0.0-rc2 是预发布版（其遵循的 KTX 规范 Document Revision 5 尚未�
 - [x] `ktx validate --gltf-basisu` 对 etc1s / uastc / uastc+zstd / 4.4 两种路径的产物均返回成功
 - [x] `-- --zstd 18` 对 uastc 生效（`KTX_SS_ZSTD`）；对 etc1s 报错并返回非 0（预期）
 - [x] 旧环境（PATH 中只有 `toktx`）自动走 legacy：`toktx --t2 --encode etc1s|uastc ... --genmipmap ... OUT IN`；PATH 中同时有 4.4 的 `ktx` 时优先走 modern；`--legacy` 可强制 legacy
-- [ ] 产物接入 glTF `KHR_texture_basisu` 并在 Cocos 目标版本 + 真机验证转码（需 Cocos Creator 工程与真机，本机未执行）
+- [ ] 产物接入 glTF `KHR_texture_basisu` 并在 Cocos 目标版本 + 真机验证转码 — **2026-12-25 实测失败**：Cocos Creator 3.8.8 警告 `未支持的 GLTF 扩展：KHR_texture_basisu`，内嵌图片 `Importer exec failed / Unknown image type`，仅生成 `UnnamedTexture-*` 占位贴图；`.ktx2` 独立文件仅导入为 `cc.Asset`。在 Cocos 支持前，Cocos 目标改用 PNG/JPEG 标准 GLB + 引擎构建期纹理压缩（见 `gltf/GLB_OPTIMIZATION.md` §2.5）

@@ -439,6 +439,13 @@ def analyze(path):
     required = list(doc.get("extensionsRequired") or [])
     if required:
         warnings.append("GLB requires extensions: %s. Verify Cocos/runtime support before shipping." % ", ".join(required))
+    cocos_blocked = [e for e in required if e in ("KHR_texture_basisu", "EXT_meshopt_compression", "KHR_mesh_quantization")]
+    if cocos_blocked:
+        warnings.append(
+            "Cocos Creator 3.8.8 does NOT support required extension(s): %s (verified 2026-12-25: "
+            "embedded KTX2 fails with 'Unknown image type', EXT_meshopt_compression GLB fails to import, "
+            "KHR_mesh_quantization is reported unsupported). Deliver an extension-free standard GLB for Cocos 3.8.x."
+            % ", ".join(cocos_blocked))
 
     # --- geometry warnings --------------------------------------------------
     if primitives_missing_normal:

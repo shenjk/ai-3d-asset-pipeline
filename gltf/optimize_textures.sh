@@ -206,5 +206,6 @@ cleanup
 
 echo "Wrote $OUT"
 echo "NOTE: KHR_texture_basisu is now used; the target runtime must support KTX2/Basis transcoding."
+echo "NOTE: Cocos Creator 3.8.8 does NOT support KHR_texture_basisu: embedded KTX2 images fail to import ('Unknown image type') and standalone .ktx2 is only a generic cc.Asset (verified 2026-12-25). For Cocos, use a standard PNG/JPEG GLB and let the engine compress textures at build time."
 echo "NOTE: KTX2 containers do not by themselves reduce GPU memory; runtime transcoding decides the GPU format."
-echo "TIP: run ./validate_glb.sh and check the model in the target Cocos version and on device."
+echo "TIP: run ./validate_glb.sh and check the model in the target runtime; see gltf/GLB_OPTIMIZATION.md section 2.5 for the Cocos 3.8.8 test results."
